@@ -4,6 +4,8 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.13.1]
+
 ### HTTP client
 - A failed request says what went wrong instead of a bare "ConnectException": the host cannot be resolved (VPN, DNS), nothing answers at the port, no connection within 10 s (firewall, proxy), no response within 60 s, a TLS problem, or an `https://` address on a plain HTTP port
 - While a request waits, its seconds are counted and Cancel abandons it
