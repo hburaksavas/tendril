@@ -15,7 +15,7 @@
         <li><b>Endpoints</b>: the endpoints your application serves and the Feign clients it calls, with the address each
             client resolves to per profile.</li>
         <li><b>HTTP client</b>: send requests from <code>.http</code> files or straight from an endpoint or Feign call, with
-            environment variables and a formatted response.</li>
+            environment variables and a formatted response below the request, in the same tab.</li>
         <li><b>Running application</b>: an Actuator window (beans, mappings, environment, loggers, conditions) and a recorder
             that captures incoming requests, Feign calls and Rabbit/Kafka listener input for replay. A failed startup report
             links to the bean, key or port it is about, with fixes.</li>
@@ -95,6 +95,8 @@
                                        implementationClass="dev.tendril.http.HttpSyntaxHighlighterFactory"/>
         <codeInsight.lineMarkerProvider language="TendrilHttp"
                                         implementationClass="dev.tendril.http.HttpLineMarkerProvider"/>
+        <!-- a .http file opens with its response below the text, in the same tab -->
+        <fileEditorProvider implementation="dev.tendril.http.HttpSplitEditorProvider"/>
         <postStartupActivity implementation="dev.tendril.recordings.RecordingsStartup"/>
         <toolWindow id="Recordings" anchor="bottom" icon="/icons/recordings.svg"
                     factoryClass="dev.tendril.recordings.RecordingsToolWindowFactory"/>
@@ -108,8 +110,6 @@
                                         implementationClass="dev.tendril.feign.FeignLineMarkerProvider"/>
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="dev.tendril.feign.FeignLineMarkerProvider"/>
-        <toolWindow id="HTTP Response" anchor="bottom" icon="/icons/httpResponse.svg"
-                    factoryClass="dev.tendril.http.HttpResponseToolWindowFactory"/>
         <toolWindow id="Spring Actuator" anchor="right" icon="/icons/actuator.svg"
                     factoryClass="dev.tendril.actuator.ActuatorToolWindowFactory"/>
         <toolWindow id="Batch Jobs" anchor="right" icon="/icons/batchJobs.svg"

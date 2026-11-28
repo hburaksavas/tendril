@@ -3,6 +3,13 @@ package dev.tendril.mocks
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.editor.event.DocumentEvent
+import com.intellij.openapi.editor.event.DocumentListener
+import com.intellij.util.concurrency.AppExecutorUtil
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
@@ -53,18 +60,53 @@ class MockStore(private val project: Project) : Disposable {
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val pushing = AtomicBoolean()
     private val pushAgain = AtomicBoolean()
+    private val reloading = AtomicBoolean()
+    private val reloadAgain = AtomicBoolean()
+
+    @Volatile
+    private var pendingReload: ScheduledFuture<*>? = null
 
     init {
         project.messageBus.connect(this).subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
             override fun after(events: List<VFileEvent>) {
-                val dir = directory()?.toString()?.replace('\\', '/') ?: return
-                if (events.any { it.path.replace('\\', '/').startsWith(dir) }) reload()
+                if (events.any { inMocks(it.path) }) scheduleReload()
             }
         })
+        // the IDE saves an edited file later (on leaving the window, or idle), so a request sent from the IDE
+        // right after an edit would otherwise still meet the old mock
+        EditorFactory.getInstance().eventMulticaster.addDocumentListener(object : DocumentListener {
+            override fun documentChanged(event: DocumentEvent) {
+                val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
+                if (file.isInLocalFileSystem && inMocks(file.path)) scheduleReload()
+            }
+        }, this)
         reload()
     }
 
     fun directory(): Path? = project.basePath?.let { MockFiles.directory(it) }
+
+    /** [path] is the mocks folder, a file in it, or a folder it is in (created or deleted with it). */
+    private fun inMocks(path: String): Boolean {
+        val dir = directory()?.toString()?.replace('\\', '/') ?: return false
+        val p = path.replace('\\', '/')
+        return p == dir || p.startsWith("$dir/") || dir.startsWith("$p/")
+    }
+
+    /** A reload shortly after the last of a run of changes (typing, a save, a VCS update). */
+    private fun scheduleReload() {
+        pendingReload?.cancel(false)
+        pendingReload = AppExecutorUtil.getAppScheduledExecutorService().schedule({ reload() }, 300, TimeUnit.MILLISECONDS)
+    }
+
+    /** The text of the mock files open with unsaved changes. */
+    private fun unsavedTexts(): Map<Path, String> = ReadAction.compute<Map<Path, String>, RuntimeException> {
+        if (project.isDisposed) return@compute emptyMap()
+        val manager = FileDocumentManager.getInstance()
+        manager.unsavedDocuments.mapNotNull { document ->
+            val file = manager.getFile(document)?.takeIf { it.isInLocalFileSystem && inMocks(it.path) } ?: return@mapNotNull null
+            file.toNioPath() to document.text
+        }.toMap()
+    }
 
     /** All mocks on or off at once; off sends an empty set, the files stay. */
     var enabled: Boolean
@@ -78,11 +120,25 @@ class MockStore(private val project: Project) : Disposable {
     /** The rules the application should hold now, in order. */
     fun active(): List<Pair<String, MockDefinition>> = if (enabled) MockFiles.active(entries) else emptyList()
 
+    /** Reads the mock files (with unsaved edits) and sends them; one read at a time, so an older one never wins. */
     fun reload() {
+        if (!reloading.compareAndSet(false, true)) {
+            reloadAgain.set(true)
+            return
+        }
         ApplicationManager.getApplication().executeOnPooledThread {
-            entries = directory()?.let { runCatching { MockFiles.read(it) }.getOrNull() }.orEmpty()
-            changed()
-            push()
+            try {
+                do {
+                    reloadAgain.set(false)
+                    if (project.isDisposed) return@executeOnPooledThread
+                    val unsaved = runCatching { unsavedTexts() }.getOrDefault(emptyMap())
+                    entries = directory()?.let { dir -> runCatching { MockFiles.read(dir) { unsaved[it] } }.getOrNull() }.orEmpty()
+                    changed()
+                    push()
+                } while (reloadAgain.get())
+            } finally {
+                reloading.set(false)
+            }
         }
     }
 
@@ -196,7 +252,9 @@ class MockStore(private val project: Project) : Disposable {
         WriteCommandAction.runWriteCommandAction(project, "Delete Mock", null, { file.delete(this) })
     }
 
-    override fun dispose() {}
+    override fun dispose() {
+        pendingReload?.cancel(false)
+    }
 
     companion object {
         private const val ENABLED_KEY = "tendril.mocks.enabled"

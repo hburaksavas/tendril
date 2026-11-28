@@ -170,10 +170,15 @@ object MockFiles {
         return pretty.toJson(copy) + "\n"
     }
 
-    fun read(directory: Path): List<MockEntry> {
+    /**
+     * The mock files of [directory]. [unsaved] gives the text of a file still being edited, which is used while it
+     * reads as a mock; text that does not (yet) falls back to the file as saved, so a half-typed edit keeps the mock.
+     */
+    fun read(directory: Path, unsaved: (Path) -> String? = { null }): List<MockEntry> {
         if (!Files.isDirectory(directory)) return emptyList()
         val files = Files.list(directory).use { s -> s.filter { it.fileName.toString().endsWith(".json") && Files.isRegularFile(it) }.sorted().toList() }
         return files.map { file ->
+            unsaved(file)?.let { text -> runCatching { parse(text) }.getOrNull() }?.let { return@map MockEntry(file, it, null) }
             runCatching { MockEntry(file, parse(Files.readString(file)), null) }
                 .getOrElse { MockEntry(file, null, it.message ?: it.javaClass.simpleName) }
         }

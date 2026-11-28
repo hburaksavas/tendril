@@ -152,7 +152,9 @@ object OpenApiSources {
 
     private fun fetch(url: String): String {
         val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).followRedirects(HttpClient.Redirect.NORMAL).build()
-        val request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10))
+        // springdoc builds the document on the first request after startup, which takes long in a large
+        // application. The load runs on a pooled thread and a newer load discards its result, so waiting is harmless.
+        val request = HttpRequest.newBuilder(URI.create(url)).timeout(READ_TIMEOUT)
             .header("Accept", "application/json, application/yaml;q=0.9, */*;q=0.5").GET().build()
         val response = client.send(request, HttpResponse.BodyHandlers.ofString())
         if (response.statusCode() !in 200..299) throw HttpStatus(response.statusCode())
@@ -173,6 +175,7 @@ object OpenApiSources {
         Path.of(PathManager.getSystemPath(), "tendril", "openapi", Integer.toHexString(url.hashCode()) + ".txt")
 
     private const val MAX_FILE = 20L * 1024 * 1024
+    private val READ_TIMEOUT: Duration = Duration.ofMinutes(3)
 }
 
 /** YAML PSI to JSON, with plain scalars typed the way YAML 1.2 reads them (`true`, `12`, `1.5`, `null`). */

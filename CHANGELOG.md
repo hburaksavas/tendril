@@ -4,6 +4,20 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### HTTP client
+- A `.http` file shows the response of its request below the text, in the same tab, instead of the separate HTTP Response window. The tab is just the editor until a request is sent (Ctrl+Enter or the gutter arrow); the response part can be closed with its × and comes back with the next request
+- The environment choice moved to the top of the `.http` tab, shown when the project has `http-client.env.json` files
+
+### Mocks
+- An edit to a mock file reaches the application as you type, without saving or Reload: an unsaved file is read from its editor once its JSON reads as a mock again, and a half-typed edit keeps the last saved one. A new or deleted file is picked up the same way, and one changed outside the IDE when the IDE sees the change
+
+### Endpoints
+- The request generated for an endpoint fills the query from a DTO, record or data class parameter that Spring binds from it (no annotation, or `@ModelAttribute`): `?customerNo=0&name=string`, nested objects as `address.city=…`. An unannotated simple parameter becomes a query parameter too, and a `Pageable` gives `page=0&size=20`
+- `@RequestHeader` parameters of an endpoint become headers of its `.http` request and cURL command, as `X-Tenant-Id: {{X_Tenant_Id}}` or the header's `defaultValue`
+
+### API Docs
+- A document that takes long to build (springdoc's first `/v3/api-docs` request in a large application) is waited for up to 3 minutes instead of 10 seconds
+
 ## [0.12.0]
 
 ### Endpoints

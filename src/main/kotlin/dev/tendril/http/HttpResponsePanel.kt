@@ -1,5 +1,6 @@
 package dev.tendril.http
 
+import com.intellij.icons.AllIcons
 import com.intellij.ide.scratch.ScratchRootType
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.ApplicationManager
@@ -9,13 +10,9 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileTypes.PlainTextFileType
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.project.DumbAware
-import com.intellij.openapi.ui.ComboBox
-import com.intellij.openapi.wm.ToolWindow
-import com.intellij.openapi.wm.ToolWindowFactory
-import com.intellij.openapi.wm.ToolWindowManager
-import com.intellij.ui.content.ContentFactory
+import com.intellij.ui.InplaceButton
 import com.intellij.ui.JBColor
+import com.intellij.openapi.ui.popup.IconButton
 import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.components.JBLabel
@@ -24,8 +21,6 @@ import com.intellij.util.ui.JBUI
 import dev.tendril.ui.Editors
 import dev.tendril.ui.Palette
 import java.awt.BorderLayout
-import java.awt.FlowLayout
-import java.awt.Font
 import javax.swing.JPanel
 import javax.swing.JToggleButton
 
@@ -66,11 +61,10 @@ internal object HttpScratch {
 }
 
 /**
- * The response of the request run from a `.http` editor: status, body (formatted) and headers. The request itself
- * lives in the editor; Ctrl+Enter or the gutter arrow sends it.
+ * The response of the request run from a `.http` editor, shown below it in the same tab: status, body (formatted)
+ * and headers. [onClose], when given, is the close button of the header.
  */
-internal class HttpResponsePanel(private val project: Project) : JPanel(BorderLayout()) {
-    private val environments = ComboBox<String>()
+internal class HttpResponsePanel(private val project: Project, private val onClose: (() -> Unit)? = null) : JPanel(BorderLayout()) {
     private val status = SimpleColoredComponent()
     private val body = Editors.viewer(project)
     private val headers = Editors.viewer(project)
@@ -81,23 +75,14 @@ internal class HttpResponsePanel(private val project: Project) : JPanel(BorderLa
         isVisible = false
     }
     private var headerCount = 0
-    private var updatingEnvironments = false
 
     init {
-        reloadEnvironments()
-        environments.toolTipText = "Variables of this environment fill the {{placeholders}} of a request"
-        environments.addActionListener {
-            if (!updatingEnvironments) HttpScratch.selectEnvironment(project, (environments.selectedItem as? String)?.takeIf { it != NONE })
-        }
-        val left = JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply {
-            isOpaque = false
-            add(JBLabel("Env").apply { foreground = JBColor.GRAY; font = font.deriveFont(Font.PLAIN) })
-            add(environments)
-        }
         val header = JPanel(BorderLayout()).apply {
             border = dev.tendril.ui.Chrome.topRow(4, 8)
-            add(status.apply { border = JBUI.Borders.emptyRight(12) }, BorderLayout.WEST)
-            add(left, BorderLayout.EAST)
+            add(status.apply { border = JBUI.Borders.emptyRight(12) }, BorderLayout.CENTER)
+            onClose?.let { close ->
+                add(InplaceButton(IconButton("Close the response", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) { close() }, BorderLayout.EAST)
+            }
         }
         add(header, BorderLayout.NORTH)
         val headerSection = JPanel(BorderLayout()).apply {
@@ -122,22 +107,10 @@ internal class HttpResponsePanel(private val project: Project) : JPanel(BorderLa
             }, BorderLayout.CENTER)
         }
         add(response, BorderLayout.CENTER)
-        showHint("Open a .http file and press Ctrl+Enter, or use the arrow in its gutter. The response appears here.")
-    }
-
-    private fun reloadEnvironments() {
-        updatingEnvironments = true
-        val names = HttpEnvironments.load(project).keys.toList()
-        environments.removeAllItems()
-        environments.addItem(NONE)
-        names.forEach { environments.addItem(it) }
-        environments.selectedItem = HttpScratch.selectedEnvironment(project)?.takeIf { it in names } ?: NONE
-        updatingEnvironments = false
     }
 
     /** Runs a request taken from an editor file; variables come from the environment and the file's `@name = value` lines. */
     fun runBlock(block: String, fileText: String) {
-        reloadEnvironments()
         val variables = HttpScratch.variables(project) + HttpRequestText.fileVariables(fileText)
         val parsed = HttpRequestText.parse(block, variables).getOrElse {
             showError(it.message ?: "The request could not be read")
@@ -197,31 +170,15 @@ internal class HttpResponsePanel(private val project: Project) : JPanel(BorderLa
     private fun showHint(message: String) {
         status.clear()
         status.append(message, SimpleTextAttributes.GRAYED_ATTRIBUTES)
+        Editors.show(body, "", PlainTextFileType.INSTANCE)
+        Editors.show(headers, "", PlainTextFileType.INSTANCE)
+        headerToggle.isVisible = false
+        headers.isVisible = false
     }
 
     private fun size(bytes: Int) = if (bytes < 1024) "$bytes B" else "%.1f KB".format(bytes / 1024.0)
 
     private companion object {
-        const val NONE = "(none)"
         const val MAX_BODY = 1_000_000
-    }
-}
-
-/** The window the response of a `.http` request is shown in, below the editor. */
-class HttpResponseToolWindowFactory : ToolWindowFactory, DumbAware {
-    override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
-        toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(HttpResponsePanel(project), "", false))
-    }
-
-    companion object {
-        const val ID = "HTTP Response"
-
-        /** Runs [block], a request taken from a `.http` file ([fileText]), and shows the response. */
-        fun run(project: Project, block: String, fileText: String) {
-            val toolWindow = ToolWindowManager.getInstance(project).getToolWindow(ID) ?: return
-            toolWindow.activate {
-                (toolWindow.contentManager.contents.firstOrNull()?.component as? HttpResponsePanel)?.runBlock(block, fileText)
-            }
-        }
     }
 }

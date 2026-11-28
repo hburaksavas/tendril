@@ -59,7 +59,7 @@ abstract class SpringTestCase : LightJavaCodeInsightFixtureTestCase() {
             "String value() default \"\"; String name() default \"\"; boolean required() default true;",
         )
         annotation("org.springframework.web.bind.annotation.RequestBody")
-        annotation("org.springframework.web.bind.annotation.RequestHeader", "String value() default \"\"; String name() default \"\";")
+        annotation("org.springframework.web.bind.annotation.RequestHeader", "String value() default \"\"; String name() default \"\"; String defaultValue() default \"\";")
         annotation("org.springframework.beans.factory.annotation.Value", "String value();", "@Target({ElementType.CONSTRUCTOR, ElementType.METHOD, ElementType.PARAMETER, ElementType.FIELD, ElementType.ANNOTATION_TYPE})")
         annotation("org.springframework.beans.factory.annotation.Autowired", "boolean required() default true;", "@Target({ElementType.CONSTRUCTOR, ElementType.METHOD, ElementType.PARAMETER, ElementType.FIELD, ElementType.ANNOTATION_TYPE})")
         annotation("org.springframework.beans.factory.annotation.Qualifier", "String value() default \"\";", "@Target({ElementType.CONSTRUCTOR, ElementType.METHOD, ElementType.PARAMETER, ElementType.FIELD, ElementType.ANNOTATION_TYPE})")

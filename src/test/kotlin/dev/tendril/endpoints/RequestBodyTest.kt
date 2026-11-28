@@ -100,4 +100,54 @@ class RequestBodyTest : KotlinSpringTestCase() {
         val find = FindServiceCallsAction.serviceMethodAt(file, myFixture.caretOffset)!!
         assertEquals("?sku=string&min=0", EndpointRequests.queryOf(find))
     }
+
+    fun `test a controller binds a DTO or record parameter from the query`() {
+        myFixture.addClass("package org.springframework.web.bind.annotation; public @interface ModelAttribute { }")
+        myFixture.addClass("package jakarta.validation; public @interface Valid { }")
+        myFixture.addClass("package org.springframework.data.domain; public interface Pageable { }")
+        myFixture.addClass("package jakarta.servlet.http; public interface HttpServletRequest { }")
+        myFixture.addClass("package app; public record Address(String city) { }")
+        myFixture.addClass("package app; public record CustomerQuery(Long customerNo, String name, Address address) { }")
+        myFixture.addClass("package app; public class Filter { private int page; private java.util.List<String> tags; }")
+        myFixture.addClass(
+            """
+            package app;
+            import org.springframework.web.bind.annotation.*;
+            @RestController
+            public class CustomerController {
+                @GetMapping("/customers") String find(CustomerQuery query, jakarta.servlet.http.HttpServletRequest request) { return null; }
+                @GetMapping("/filter") String filter(@jakarta.validation.Valid @ModelAttribute Filter filter, @RequestHeader("X") String x) { return null; }
+                @GetMapping("/plain") String plain(String code, @PathVariable("id") String id, org.springframework.data.domain.Pageable page) { return null; }
+                @PostMapping("/save") void save(@RequestBody CustomerQuery query) { }
+            }
+            """.trimIndent(),
+        )
+        val controller = myFixture.findClass("app.CustomerController")
+        fun query(name: String, asController: Boolean = true) =
+            EndpointRequests.queryOf(controller.findMethodsByName(name, false).single(), controller = asController)
+        assertEquals("?customerNo=0&name=string&address.city=string", query("find"))
+        assertEquals("", query("find", asController = false)) // a Feign method sends it as the body
+        assertEquals("?page=0&tags=string", query("filter"))
+        assertEquals("?code=value&page=0&size=20", query("plain"))
+        assertEquals("", query("save"))
+    }
+
+    fun `test a controller's request headers become headers of the request`() {
+        myFixture.addClass(
+            """
+            package app;
+            import org.springframework.web.bind.annotation.*;
+            @RestController
+            public class TenantController {
+                @GetMapping("/t") String get(@RequestHeader("X-Tenant-Id") String tenant, @RequestHeader(name = "Accept-Language", defaultValue = "tr") String lang,
+                                             @RequestHeader String channel, @RequestHeader java.util.Map<String, String> all) { return null; }
+            }
+            """.trimIndent(),
+        )
+        val method = myFixture.findClass("app.TenantController").findMethodsByName("get", false).single()
+        assertEquals(
+            listOf("X-Tenant-Id" to "{{X_Tenant_Id}}", "Accept-Language" to "tr", "channel" to "{{channel}}"),
+            EndpointRequests.headersOf(method),
+        )
+    }
 }

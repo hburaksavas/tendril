@@ -96,4 +96,18 @@ class MockFilesTest : TestCase() {
             dir.toFile().deleteRecursively()
         }
     }
+
+    fun `test an unsaved edit is read while it is a mock, else the saved file`() {
+        val dir = Files.createTempDirectory("mocks")
+        try {
+            Files.writeString(dir.resolve("x.json"), feign)
+            val edited = feign.replace("404", "500")
+            fun status(unsaved: String?) = MockFiles.read(dir) { if (it.fileName.toString() == "x.json") unsaved else null }.single().definition?.status
+            assertEquals(500, status(edited))
+            assertEquals(404, status(edited.dropLast(3))) // half-typed: the saved mock stays
+            assertEquals(404, status(null))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
 }
