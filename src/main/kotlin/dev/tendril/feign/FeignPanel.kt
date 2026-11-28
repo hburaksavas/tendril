@@ -282,10 +282,12 @@ internal class FeignPanel(
                         readInBackground(project, this@FeignPanel, { FeignRequests.curl(s.info, s.call) }) { copy("cURL command", it) }
                     },
                     action("Open as .http File") { openHttp(s.info, s.call) },
+                    action("Open in Swagger UI of '${s.info.name}'") { openSwagger(s.info, s.call) },
                 )
                 is ClientNode -> buildList {
                     add(action("Go to Source") { navigate() })
                     s.info.resolution.url?.let { url -> add(action("Copy Address") { copy("Address", url) }) }
+                    add(action("Open in Swagger UI of '${s.info.name}'") { openSwagger(s.info, null) })
                     add(Separator.create())
                     add(action("Set Address for '${s.info.name}'…") { setAddress(s.info) })
                     if (TendrilSettings.getInstance(project).state.serviceUrls.containsKey(s.info.name)) {
@@ -294,6 +296,13 @@ internal class FeignPanel(
                 }.toTypedArray()
                 else -> AnAction.EMPTY_ARRAY
             }
+        }
+    }
+
+    private fun openSwagger(info: FeignClientInfo, call: FeignCall?) {
+        readInBackground(project, this, { dev.tendril.endpoints.SwaggerLinks.url(project, info, call) }) { url ->
+            if (url != null) com.intellij.ide.BrowserUtil.browse(url)
+            else notify("'${info.name}' has no address to open. Set one with Set Address.", NotificationType.WARNING)
         }
     }
 

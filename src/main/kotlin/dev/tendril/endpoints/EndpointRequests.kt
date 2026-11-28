@@ -79,7 +79,7 @@ object EndpointRequests {
         return "http://localhost:$port" + (context?.trim('/')?.takeIf { it.isNotEmpty() }?.let { "/$it" } ?: "") + "/$base"
     }
 
-    private fun configValue(project: Project, key: String): String? {
+    internal fun configValue(project: Project, key: String): String? {
         val profiles = ConfigProfiles.effectiveProfiles(project, dev.tendril.feign.FeignResolver.selectedProfile(project))
         return dev.tendril.feign.FeignResolver.valueFor(ConfigNavigation.allConfigElements(project, key), profiles)
     }

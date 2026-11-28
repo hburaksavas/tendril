@@ -4,6 +4,10 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### Endpoints
+- "Open in Swagger UI" on an endpoint opens the project's Swagger UI (springdoc-openapi or springfox) on that operation: `swagger-ui.html#/<tag>/<operationId>`, with the tag and operation id taken from `@Tag` / `@Operation` or springdoc's defaults (`order-controller`, the method name). `springdoc.swagger-ui.path`, the server port and context path come from the config files of the chosen profile
+- The same on a Feign call or client opens the Swagger UI of the service it calls, at the client's address; when the called mapping is in this project too, the page opens on its operation
+
 ## [0.11.0]
 
 ### Startup failures

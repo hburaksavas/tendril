@@ -311,7 +311,17 @@ internal class EndpointsPanel(
                 readInBackground(project, this, { EndpointRequests.curl(project, it) }) { copy("cURL command", it) }
             },
             action("Open as .http File") { openHttpScratch(it) },
+            action("Open in Swagger UI") { openSwagger(it) },
         )
+    }
+
+    private fun openSwagger(endpoint: Endpoint) {
+        readInBackground(project, this, { SwaggerLinks.url(project, endpoint) }) { url ->
+            if (url != null) com.intellij.ide.BrowserUtil.browse(url)
+            else NotificationGroupManager.getInstance().getNotificationGroup("Tendril")
+                ?.createNotification("No Swagger UI in the project: springdoc-openapi is not on the class path", NotificationType.WARNING)
+                ?.notify(project)
+        }
     }
 
     private fun copy(what: String, text: String) {
