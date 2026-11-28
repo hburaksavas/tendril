@@ -19,6 +19,7 @@ import dev.tendril.config.TendrilSettings
 import dev.tendril.endpoints.EndpointRequests
 import dev.tendril.feign.FeignResolver
 import dev.tendril.feign.FeignScanner
+import dev.tendril.http.HttpExecutor
 import org.jetbrains.yaml.YAMLLanguage
 import org.jetbrains.yaml.psi.YAMLFile
 import org.jetbrains.yaml.psi.YAMLMapping
@@ -27,7 +28,6 @@ import org.jetbrains.yaml.psi.YAMLScalar
 import org.jetbrains.yaml.psi.YAMLSequence
 import org.jetbrains.yaml.psi.YAMLValue
 import java.net.URI
-import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
@@ -141,17 +141,22 @@ object OpenApiSources {
         return LoadedDoc(source, null, reason)
     }
 
-    private fun describe(e: Throwable, url: String): String = when (e) {
-        is java.net.ConnectException -> "Nothing answers at $url. Is the application running?"
-        is java.net.http.HttpTimeoutException -> "$url did not answer in time"
-        is HttpStatus -> "$url answered ${e.code}" + if (e.code == 404) ". Is springdoc-openapi on its class path?" else ""
-        else -> "Could not fetch $url: ${e.message ?: e.javaClass.simpleName}"
+    /** Why [url] gave no document; network failures are worded as in the `.http` panel. */
+    internal fun describe(e: Throwable, url: String): String = when {
+        e is HttpStatus && e.code == 404 -> "$url answered 404. Is springdoc-openapi on its class path?"
+        e is HttpStatus && e.code == 407 -> "$url: the proxy asks for a login. Set it in Settings | Appearance & Behavior | System Settings | HTTP Proxy"
+        e is HttpStatus -> "$url answered ${e.code}"
+        else -> HttpExecutor.describe(e, url).let { text ->
+            val local = runCatching { java.net.URI.create(url).host }.getOrNull()?.let { it == "localhost" || it == "127.0.0.1" } == true
+            if (local && text.endsWith("(connection refused)")) "$text. Is the application running?" else text
+        }
     }
 
-    private class HttpStatus(val code: Int) : Exception("HTTP $code")
+    internal class HttpStatus(val code: Int) : Exception("HTTP $code")
 
     private fun fetch(url: String): String {
-        val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).followRedirects(HttpClient.Redirect.NORMAL).build()
+        // the IDE's proxy and certificates, as a Feign service's address is often behind a company proxy
+        val client = HttpExecutor.client(Duration.ofSeconds(HttpExecutor.CONNECT_SECONDS))
         // springdoc builds the document on the first request after startup, which takes long in a large
         // application. The load runs on a pooled thread and a newer load discards its result, so waiting is harmless.
         val request = HttpRequest.newBuilder(URI.create(url)).timeout(READ_TIMEOUT)

@@ -128,7 +128,10 @@ class HttpSplitEditor internal constructor(
         }
     }
 
-    override fun dispose() = Disposer.dispose(text)
+    override fun dispose() {
+        response.cancelRequest()
+        Disposer.dispose(text)
+    }
 
     internal companion object {
         const val NONE = "(none)"

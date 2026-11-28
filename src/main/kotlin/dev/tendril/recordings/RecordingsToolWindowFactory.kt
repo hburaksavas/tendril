@@ -628,8 +628,9 @@ private fun replayInBackground(project: Project, recording: Recording, complete:
         val text = if (recording.kind == RecordingKind.MESSAGE) {
             RecorderServer.getInstance().republish(project, recording).fold({ it }, { "Failed: ${it.message}" })
         } else {
-            runCatching { HttpExecutor.send(RecordingText.asRequest(recording)) }
-                .fold({ RecordingText.comparison(recording, it) }, { "The request failed: ${it.message ?: it.javaClass.simpleName}" })
+            val request = RecordingText.asRequest(recording)
+            runCatching { HttpExecutor.send(request) }
+                .fold({ RecordingText.comparison(recording, it) }, { "The request failed: ${HttpExecutor.describe(it, request.url)}" })
         }
         ApplicationManager.getApplication().invokeLater({ complete(text) }, ModalityState.any(), project.disposed)
     }

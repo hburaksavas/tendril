@@ -4,6 +4,14 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### HTTP client
+- A failed request says what went wrong instead of a bare "ConnectException": the host cannot be resolved (VPN, DNS), nothing answers at the port, no connection within 10 s (firewall, proxy), no response within 60 s, a TLS problem, or an `https://` address on a plain HTTP port
+- While a request waits, its seconds are counted and Cancel abandons it
+- Requests use the IDE's proxy settings explicitly, credentials included
+
+### API Docs
+- Documents are fetched through the IDE's proxy settings (with the proxy login) and certificates, as the `.http` panel does, so the `/v3/api-docs` of a service behind a company proxy loads. A failure is worded the same way; a 407 points to the HTTP Proxy settings
+
 ## [0.13.0]
 
 ### HTTP client

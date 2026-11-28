@@ -120,28 +120,76 @@ object HttpEnvironments {
 }
 
 object HttpExecutor {
-    fun send(request: ParsedRequest): HttpResult {
-        val client = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10))
+    const val CONNECT_SECONDS = 10L
+
+    /**
+     * A client for addresses outside the IDE: the IDE's proxy settings with their credentials (a company proxy that
+     * asks for a login gets it) and the IDE's trust store (system and user-accepted certificates).
+     */
+    fun client(connectTimeout: Duration): HttpClient {
+        val proxies = if (com.intellij.openapi.application.ApplicationManager.getApplication() == null) null
+        else runCatching { com.intellij.util.net.JdkProxyProvider.getInstance() }.getOrNull()
+        return HttpClient.newBuilder()
+            .connectTimeout(connectTimeout)
             .followRedirects(HttpClient.Redirect.NORMAL)
             .apply {
-                // The IDE's trust store (system + user-accepted certificates). Proxy: the JVM default selector,
-                // which the IDE replaces with its own proxy settings, is used implicitly.
+                proxies?.let { proxy(it.proxySelector); authenticator(it.authenticator) }
                 runCatching { com.intellij.util.net.ssl.CertificateManager.getInstance().sslContext }.getOrNull()?.let { sslContext(it) }
             }
             .build()
+    }
+
+    const val RESPONSE_SECONDS = 60L
+
+    fun send(request: ParsedRequest): HttpResult = sendAsync(request).get()
+
+    /** Sends [request]; cancelling the future abandons it. */
+    fun sendAsync(request: ParsedRequest): java.util.concurrent.CompletableFuture<HttpResult> {
+        val client = client(Duration.ofSeconds(CONNECT_SECONDS))
 
         val publisher = request.body?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody()
-        val builder = HttpRequest.newBuilder(URI.create(request.url)).timeout(Duration.ofSeconds(60))
+        val builder = HttpRequest.newBuilder(URI.create(request.url)).timeout(Duration.ofSeconds(RESPONSE_SECONDS))
             .method(request.method, publisher)
         for ((name, value) in request.headers) runCatching { builder.header(name, value) } // restricted ones are skipped
 
         val started = System.nanoTime()
-        val response = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
-        val millis = (System.nanoTime() - started) / 1_000_000
-        val bytes = response.body()
-        val headers = response.headers().map().entries.sortedBy { it.key }.flatMap { (k, vs) -> vs.map { k to it } }
-        return HttpResult(response.statusCode(), headers, String(bytes, StandardCharsets.UTF_8), millis, bytes.size)
+        return client.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofByteArray()).thenApply { response ->
+            val millis = (System.nanoTime() - started) / 1_000_000
+            val bytes = response.body()
+            val headers = response.headers().map().entries.sortedBy { it.key }.flatMap { (k, vs) -> vs.map { k to it } }
+            HttpResult(response.statusCode(), headers, String(bytes, StandardCharsets.UTF_8), millis, bytes.size)
+        }
+    }
+
+    /**
+     * Why a request to [url] failed, in words: the JDK's exceptions mostly carry no message (an unknown host and a
+     * closed port are both a bare `ConnectException`), so the cause chain is read.
+     */
+    fun describe(error: Throwable, url: String): String {
+        val chain = generateSequence(error) { it.cause.takeIf { c -> c !== it } }.take(10).toList()
+        val uri = runCatching { URI.create(url) }.getOrNull()
+        val host = uri?.host ?: url
+        val https = uri?.scheme.equals("https", ignoreCase = true)
+        val address = uri?.let { "$host:${if (it.port > 0) it.port else if (https) 443 else 80}" } ?: url
+        fun has(type: Class<*>) = chain.any { type.isInstance(it) }
+        val message = chain.firstNotNullOfOrNull { it.message?.takeIf(String::isNotBlank) }
+        return when {
+            has(java.nio.channels.UnresolvedAddressException::class.java) || has(java.net.UnknownHostException::class.java) ->
+                "Cannot resolve $host. Is it reachable from this machine (VPN, DNS, hosts file)?"
+            has(java.net.http.HttpConnectTimeoutException::class.java) ->
+                "$address did not accept a connection${if (https) " or finish the TLS handshake" else ""} within $CONNECT_SECONDS s. " +
+                    "A firewall, VPN or proxy may be in the way"
+            has(java.net.http.HttpTimeoutException::class.java) -> "$address accepted the request but sent no response within $RESPONSE_SECONDS s"
+            has(javax.net.ssl.SSLException::class.java) && message?.contains("plaintext", ignoreCase = true) == true ->
+                "$address does not speak HTTPS. Try http:// instead"
+            has(javax.net.ssl.SSLHandshakeException::class.java) || has(java.security.cert.CertificateException::class.java) ->
+                "The TLS handshake with $host failed: ${message ?: "certificate not accepted"}"
+            has(java.net.ConnectException::class.java) -> "Nothing answers at $address (connection refused)"
+            has(java.io.IOException::class.java) && !https && message?.contains("reset", ignoreCase = true) == true ->
+                "$address closed the connection. If it serves HTTPS, use https://"
+            has(IllegalArgumentException::class.java) -> "Not a valid address: $url${message?.let { " ($it)" }.orEmpty()}"
+            else -> "${chain.last().javaClass.simpleName}${message?.let { ": $it" }.orEmpty()}"
+        }
     }
 
     /** Pretty-prints JSON, returns anything else unchanged. */
@@ -155,7 +203,7 @@ object HttpExecutor {
         200 -> "OK"; 201 -> "Created"; 202 -> "Accepted"; 204 -> "No Content"
         301 -> "Moved Permanently"; 302 -> "Found"; 304 -> "Not Modified"
         400 -> "Bad Request"; 401 -> "Unauthorized"; 403 -> "Forbidden"; 404 -> "Not Found"; 405 -> "Method Not Allowed"
-        409 -> "Conflict"; 415 -> "Unsupported Media Type"; 422 -> "Unprocessable Entity"; 429 -> "Too Many Requests"
+        407 -> "Proxy Authentication Required"; 409 -> "Conflict"; 415 -> "Unsupported Media Type"; 422 -> "Unprocessable Entity"; 429 -> "Too Many Requests"
         500 -> "Internal Server Error"; 502 -> "Bad Gateway"; 503 -> "Service Unavailable"; 504 -> "Gateway Timeout"
         else -> ""
     }

@@ -76,13 +76,25 @@ internal class HttpResponsePanel(private val project: Project, private val onClo
     }
     private var headerCount = 0
 
+    /** The request in flight, with the timer that counts its seconds. */
+    private var inFlight: java.util.concurrent.CompletableFuture<HttpResult>? = null
+    private var ticker: javax.swing.Timer? = null
+    private val cancel = com.intellij.ui.components.ActionLink("Cancel") { cancelRequest() }.apply { isVisible = false }
+
     init {
         val header = JPanel(BorderLayout()).apply {
             border = dev.tendril.ui.Chrome.topRow(4, 8)
             add(status.apply { border = JBUI.Borders.emptyRight(12) }, BorderLayout.CENTER)
-            onClose?.let { close ->
-                add(InplaceButton(IconButton("Close the response", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) { close() }, BorderLayout.EAST)
-            }
+            add(JPanel(java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 8, 0)).apply {
+                isOpaque = false
+                add(cancel)
+                onClose?.let { close ->
+                    add(InplaceButton(IconButton("Close the response", AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) {
+                        cancelRequest()
+                        close()
+                    })
+                }
+            }, BorderLayout.EAST)
         }
         add(header, BorderLayout.NORTH)
         val headerSection = JPanel(BorderLayout()).apply {
@@ -119,14 +131,41 @@ internal class HttpResponsePanel(private val project: Project, private val onClo
         execute(parsed)
     }
 
+    /** Sends [parsed]; the status line counts the seconds until the answer, and Cancel abandons it. */
     private fun execute(parsed: ParsedRequest) {
-        showHint("Sending ${parsed.method} ${parsed.url}")
-        ApplicationManager.getApplication().executeOnPooledThread {
-            val result = runCatching { HttpExecutor.send(parsed) }
+        cancelRequest()
+        val sending = "Sending ${parsed.method} ${parsed.url}"
+        showHint(sending)
+        val started = System.currentTimeMillis()
+        ticker = javax.swing.Timer(1000) {
+            status.clear()
+            status.append("$sending   ${(System.currentTimeMillis() - started) / 1000} s", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+        }.apply { start() }
+        cancel.isVisible = true
+        val future = runCatching { HttpExecutor.sendAsync(parsed) }.getOrElse { java.util.concurrent.CompletableFuture.failedFuture(it) }
+        inFlight = future
+        future.whenComplete { result, error ->
             ApplicationManager.getApplication().invokeLater({
-                result.fold({ show(it) }, { showError("The request failed: ${it.message ?: it.javaClass.simpleName}") })
+                if (inFlight !== future) return@invokeLater // cancelled, or a newer request took its place
+                stopWaiting()
+                if (result != null) show(result) else showError("The request failed: ${HttpExecutor.describe(error, parsed.url)}")
             }, ModalityState.any())
         }
+    }
+
+    private fun stopWaiting() {
+        inFlight = null
+        ticker?.stop()
+        ticker = null
+        cancel.isVisible = false
+    }
+
+    /** Abandons the request in flight, if any; also called when the editor tab closes. */
+    internal fun cancelRequest() {
+        val future = inFlight ?: return
+        stopWaiting()
+        future.cancel(true)
+        showHint("Cancelled")
     }
 
     internal fun show(r: HttpResult) {
