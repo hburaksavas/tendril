@@ -4,6 +4,8 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.13.0]
+
 ### HTTP client
 - A `.http` file shows the response of its request below the text, in the same tab, instead of the separate HTTP Response window. The tab is just the editor until a request is sent (Ctrl+Enter or the gutter arrow); the response part can be closed with its × and comes back with the next request
 - The environment choice moved to the top of the `.http` tab, shown when the project has `http-client.env.json` files
