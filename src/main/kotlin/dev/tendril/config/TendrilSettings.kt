@@ -26,6 +26,9 @@ class TendrilSettings : PersistentStateComponent<TendrilSettings.State> {
 
         /** Root folders of other projects (backend, BFF, frontend) linked to this one for the service calls. */
         var linkedProjects: MutableList<String> = mutableListOf()
+
+        /** OpenAPI document addresses added in the API Docs tab, besides the ones found in the project. */
+        var apiDocsUrls: MutableList<String> = mutableListOf()
     }
 
     private var state = State()

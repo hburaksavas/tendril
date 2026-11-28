@@ -363,7 +363,7 @@ internal class FeignPanel(
         }
             .inSmartMode(project)
             .expireWith(this)
-            .finishOnUiThread(ModalityState.any()) { environments ->
+            .finishOnUiThread(ModalityState.nonModal()) { environments ->
                 if (environments.isEmpty()) {
                     notify("No client address could be resolved, so nothing was written", NotificationType.WARNING)
                     return@finishOnUiThread

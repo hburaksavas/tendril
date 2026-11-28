@@ -8,6 +8,12 @@ All notable changes to Tendril. The section of the version being built becomes t
 - "Open in Swagger UI" on an endpoint opens the project's Swagger UI (springdoc-openapi or springfox) on that operation: `swagger-ui.html#/<tag>/<operationId>`, with the tag and operation id taken from `@Tag` / `@Operation` or springdoc's defaults (`order-controller`, the method name). `springdoc.swagger-ui.path`, the server port and context path come from the config files of the chosen profile
 - The same on a Feign call or client opens the Swagger UI of the service it calls, at the client's address; when the called mapping is in this project too, the page opens on its operation
 
+### API Docs
+- A new API Docs tab in the Spring Endpoints window shows an OpenAPI 3 document inside the IDE: the application's own `/v3/api-docs` (`springdoc.api-docs.path`), the `/v3/api-docs` of each service a Feign client calls, addresses you add, and `openapi.yaml` / `.json` spec files in the project
+- Operations are listed by tag; the selected one shows its parameters, request body and responses with their schemas (`$ref`, `allOf`, `oneOf` resolved) and a sample JSON body
+- Send Request opens the operation as a `.http` request with `{{placeholders}}` for path, query and header parameters and a sample body; Go to Source opens the controller method that serves it, or for a called service the Feign method that calls it
+- The last copy of a fetched document is kept, so it can still be read while the application is stopped
+
 ## [0.11.0]
 
 ### Startup failures

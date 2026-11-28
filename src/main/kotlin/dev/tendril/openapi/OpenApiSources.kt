@@ -1,0 +1,198 @@
+package dev.tendril.openapi
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonNull
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
+import com.intellij.openapi.application.PathManager
+import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.guessProjectDir
+import com.intellij.openapi.vfs.VfsUtilCore
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.PsiFileFactory
+import com.intellij.psi.PsiManager
+import com.intellij.psi.search.FilenameIndex
+import com.intellij.psi.search.GlobalSearchScope
+import dev.tendril.config.TendrilSettings
+import dev.tendril.endpoints.EndpointRequests
+import dev.tendril.feign.FeignResolver
+import dev.tendril.feign.FeignScanner
+import org.jetbrains.yaml.YAMLLanguage
+import org.jetbrains.yaml.psi.YAMLFile
+import org.jetbrains.yaml.psi.YAMLMapping
+import org.jetbrains.yaml.psi.YAMLQuotedText
+import org.jetbrains.yaml.psi.YAMLScalar
+import org.jetbrains.yaml.psi.YAMLSequence
+import org.jetbrains.yaml.psi.YAMLValue
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+
+/**
+ * Where an OpenAPI document comes from: the application's own `/v3/api-docs`, the service a Feign client calls,
+ * an address the user added, or a spec file in the project. [baseUrl] is where its requests go when the document
+ * names no absolute server.
+ */
+class ApiSource(
+    val kind: Kind,
+    val label: String,
+    val url: String?,
+    val file: VirtualFile?,
+    val baseUrl: String?,
+    /** For a Feign source: the client names that call this address. */
+    val clients: List<String> = emptyList(),
+) {
+    enum class Kind { APPLICATION, FEIGN, URL, FILE }
+
+    val key: String get() = url ?: file?.url ?: label
+    override fun toString() = label
+}
+
+/** A loaded document, or why it could not be loaded. [cachedAt] is set when the address did not answer and the last copy was used. */
+class LoadedDoc(val source: ApiSource, val doc: OpenApiDoc?, val error: String?, val cachedAt: Long? = null)
+
+object OpenApiSources {
+    const val DEFAULT_DOCS_PATH = "/v3/api-docs"
+
+    /** Needs a read action in smart mode. */
+    fun discover(project: Project): List<ApiSource> {
+        val out = mutableListOf<ApiSource>()
+        val own = EndpointRequests.baseUrl(project)
+        val docsPath = EndpointRequests.configValue(project, "springdoc.api-docs.path")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: DEFAULT_DOCS_PATH
+        out += ApiSource(ApiSource.Kind.APPLICATION, "This application  ${own.removePrefix("http://")}", own + "/" + docsPath.trimStart('/'), null, own)
+
+        val selected = FeignResolver.selectedProfile(project)
+        FeignScanner.cached(project)
+            .mapNotNull { def -> FeignResolver.resolve(project, def, selected).takeIf { usable(it.resolution.url) } }
+            .groupBy { it.resolution.url!!.trimEnd('/') }
+            .forEach { (base, infos) ->
+                val names = infos.map { it.name.ifBlank { it.def.className } }.distinct()
+                out += ApiSource(ApiSource.Kind.FEIGN, "${names.joinToString(", ")}  ${base.removePrefix("http://")}", base + DEFAULT_DOCS_PATH, null, base, names)
+            }
+
+        for (url in TendrilSettings.getInstance(project).state.apiDocsUrls) {
+            out += ApiSource(ApiSource.Kind.URL, url.removePrefix("http://"), url, null, origin(url))
+        }
+        for (file in specFiles(project)) {
+            out += ApiSource(ApiSource.Kind.FILE, VfsUtilCore.getRelativePath(file, project.guessProjectDir() ?: file.parent) ?: file.name, null, file, null)
+        }
+        return out.distinctBy { it.key }
+    }
+
+    private fun usable(url: String?) = url != null && url.startsWith("http") && "\${" !in url && "{{" !in url
+
+    /** `http://host:8081/x/y` -> `http://host:8081`. */
+    internal fun origin(url: String): String? = Regex("^(https?://[^/?#]+)").find(url)?.groupValues?.get(1)
+
+    /** `openapi*.yaml`, `*api-docs*.json`, `swagger*.yml` … in the project whose start says `openapi: 3`. */
+    private fun specFiles(project: Project): List<VirtualFile> {
+        val scope = GlobalSearchScope.projectScope(project)
+        return listOf("yaml", "yml", "json").flatMap { FilenameIndex.getAllFilesByExt(project, it, scope) }
+            .filter { f -> f.name.lowercase().let { "openapi" in it || "swagger" in it || "api-docs" in it || "apidocs" in it } }
+            .filter { f -> f.length < MAX_FILE && head(f).contains(Regex("[\"']?openapi[\"']?\\s*:\\s*[\"']?3")) }
+            .sortedBy { it.path }
+            .take(20)
+    }
+
+    private fun head(f: VirtualFile): String = try {
+        f.inputStream.use { String(it.readNBytes(4096), Charsets.UTF_8) }
+    } catch (_: Exception) {
+        ""
+    }
+
+    /** Fetches or reads [source]. Call on a pooled thread, outside a read action (it may wait on the network). */
+    fun load(project: Project, source: ApiSource): LoadedDoc {
+        if (source.file != null) {
+            return try {
+                LoadedDoc(source, ReadAction.compute<OpenApiDoc, Exception> {
+                    val psi = PsiManager.getInstance(project).findFile(source.file)
+                    if (psi is YAMLFile) OpenApiParser.parse(OpenApiYaml.toJson(psi))
+                    else OpenApiParser.parseJson(VfsUtilCore.loadText(source.file))
+                }, null)
+            } catch (e: Exception) {
+                LoadedDoc(source, null, e.message ?: e.toString())
+            }
+        }
+        val url = source.url ?: return LoadedDoc(source, null, "No address")
+        val fetched = runCatching { fetch(url) }
+        val text = fetched.getOrNull()
+        if (text != null) {
+            return try {
+                val doc = parseText(project, text)
+                cacheFile(url).let { Files.createDirectories(it.parent); Files.writeString(it, text) }
+                LoadedDoc(source, doc, null)
+            } catch (e: Exception) {
+                LoadedDoc(source, null, e.message ?: e.toString())
+            }
+        }
+        val reason = fetched.exceptionOrNull()?.let { describe(it, url) } ?: "No answer from $url"
+        val cache = cacheFile(url)
+        if (Files.isRegularFile(cache)) {
+            val doc = runCatching { parseText(project, Files.readString(cache)) }.getOrNull()
+            if (doc != null) return LoadedDoc(source, doc, reason, Files.getLastModifiedTime(cache).toMillis())
+        }
+        return LoadedDoc(source, null, reason)
+    }
+
+    private fun describe(e: Throwable, url: String): String = when (e) {
+        is java.net.ConnectException -> "Nothing answers at $url. Is the application running?"
+        is java.net.http.HttpTimeoutException -> "$url did not answer in time"
+        is HttpStatus -> "$url answered ${e.code}" + if (e.code == 404) ". Is springdoc-openapi on its class path?" else ""
+        else -> "Could not fetch $url: ${e.message ?: e.javaClass.simpleName}"
+    }
+
+    private class HttpStatus(val code: Int) : Exception("HTTP $code")
+
+    private fun fetch(url: String): String {
+        val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).followRedirects(HttpClient.Redirect.NORMAL).build()
+        val request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10))
+            .header("Accept", "application/json, application/yaml;q=0.9, */*;q=0.5").GET().build()
+        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+        if (response.statusCode() !in 200..299) throw HttpStatus(response.statusCode())
+        return response.body()
+    }
+
+    /** JSON, or YAML (an `openapi.yaml` served as is). */
+    internal fun parseText(project: Project, text: String): OpenApiDoc {
+        if (text.trimStart().startsWith("{")) return OpenApiParser.parseJson(text)
+        val json = ReadAction.compute<JsonElement, Exception> {
+            val file = PsiFileFactory.getInstance(project).createFileFromText("api-docs.yaml", YAMLLanguage.INSTANCE, text) as YAMLFile
+            OpenApiYaml.toJson(file)
+        }
+        return OpenApiParser.parse(json)
+    }
+
+    private fun cacheFile(url: String): Path =
+        Path.of(PathManager.getSystemPath(), "tendril", "openapi", Integer.toHexString(url.hashCode()) + ".txt")
+
+    private const val MAX_FILE = 20L * 1024 * 1024
+}
+
+/** YAML PSI to JSON, with plain scalars typed the way YAML 1.2 reads them (`true`, `12`, `1.5`, `null`). */
+object OpenApiYaml {
+    fun toJson(file: YAMLFile): JsonElement = value(file.documents.firstOrNull()?.topLevelValue)
+
+    private fun value(v: YAMLValue?): JsonElement = when (v) {
+        null -> JsonNull.INSTANCE
+        is YAMLMapping -> JsonObject().apply { v.keyValues.forEach { kv -> add(kv.keyText, value(kv.value)) } }
+        is YAMLSequence -> JsonArray().apply { v.items.forEach { add(value(it.value)) } }
+        is YAMLQuotedText -> JsonPrimitive(v.textValue)
+        is YAMLScalar -> if (v.isMultiline) JsonPrimitive(v.textValue) else plain(v.textValue)
+        else -> JsonPrimitive(v.text)
+    }
+
+    private fun plain(text: String): JsonElement = when {
+        text == "true" || text == "false" -> JsonPrimitive(text.toBoolean())
+        text == "null" || text == "~" || text.isEmpty() -> JsonNull.INSTANCE
+        Regex("-?(0|[1-9]\\d*)").matches(text) -> text.toLongOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(text)
+        Regex("-?(0|[1-9]\\d*)(\\.\\d+)?([eE][-+]?\\d+)?").matches(text) -> JsonPrimitive(text.toDouble())
+        else -> JsonPrimitive(text)
+    }
+}

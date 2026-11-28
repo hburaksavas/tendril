@@ -44,9 +44,12 @@ object EndpointRequests {
 
     /** Opens [text] as a scratch `.http` file. */
     internal fun openHttpScratch(project: Project, fileName: String, text: String) {
-        val file = com.intellij.ide.scratch.ScratchRootType.getInstance()
-            .createScratchFile(project, fileName, null, text) ?: return
-        com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openFile(file, true)
+        // creating a file is a write action; callers may be in a "modality any" callback, which is not write-safe
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater({
+            val file = com.intellij.ide.scratch.ScratchRootType.getInstance()
+                .createScratchFile(project, fileName, null, text) ?: return@invokeLater
+            com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).openFile(file, true)
+        }, com.intellij.openapi.application.ModalityState.nonModal(), project.disposed)
     }
 
     /**

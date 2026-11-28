@@ -77,13 +77,25 @@ internal class ApiRootPanel(private val project: Project) : JPanel(BorderLayout(
     private val tabs = dev.tendril.ui.TabStrip(project, this)
     private val incoming = EndpointsPanel(project, this) { tabs.setTooltip(0, "Incoming endpoints: $it") }
     private val outgoing = FeignPanel(project, this) { tabs.setTooltip(1, "Outgoing Feign calls: $it") }
+    private val docs = dev.tendril.openapi.OpenApiPanel(project, this) { tabs.setTooltip(2, "OpenAPI documents: $it operations") }
+
+    /** The API Docs tab fetches a document, so it loads when it is first shown. */
+    private var docsLoaded = false
 
     init {
         tabs.addIconTab("Incoming", TendrilIcons.Incoming, "Incoming endpoints", incoming)
         tabs.addIconTab("Outgoing", TendrilIcons.Outgoing, "Outgoing Feign calls", outgoing)
+        tabs.addIconTab("API Docs", AllIcons.Toolwindows.Documentation, "OpenAPI documents", docs)
+        tabs.onSelect {
+            if (tabs.selectedIndex == 2 && !docsLoaded) {
+                docsLoaded = true
+                docs.refresh()
+            }
+        }
         add(tabs.component, BorderLayout.CENTER)
         Disposer.register(this, incoming)
         Disposer.register(this, outgoing)
+        Disposer.register(this, docs)
     }
 
     override fun dispose() {}
@@ -91,6 +103,7 @@ internal class ApiRootPanel(private val project: Project) : JPanel(BorderLayout(
     fun refresh() {
         incoming.refresh()
         outgoing.refresh()
+        if (docsLoaded) docs.refresh()
     }
 
     override fun sendRequest(text: String) {

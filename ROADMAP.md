@@ -122,7 +122,8 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [x] Send Test Message to a `@KafkaListener` / `@RabbitListener` through the running application (sample payload from the parameter type, destination from the annotation and config)
 - [ ] Send Test Message without a broker: call the listener method in the application directly (no converters, retries or transactions)
 - [ ] Messaging window: `@KafkaListener` / `@RabbitListener` (incoming) and `KafkaTemplate` / `RabbitTemplate` sends (outgoing), topic and queue names resolved from config
-- [ ] OpenAPI: generate `openapi.yaml` from the endpoints, or report differences between an existing spec and the code
+- [x] OpenAPI viewer: API Docs tab for `/v3/api-docs` documents and spec files, with Send Request and Go to Source
+- [ ] OpenAPI: generate `openapi.yaml` from the endpoints, or report differences between an existing spec and the code (and Feign calls against the called service's document)
 - [ ] Actuator: metrics and `httpexchanges` tab with simple charts
 - [ ] Outgoing HTTP beyond Feign: `RestClient`, `WebClient`, `RestTemplate` and `@HttpExchange` interfaces in the Outgoing tab, with addresses resolved per profile
 - [x] Sample JSON body in generated `.http` requests and cURL, built from the request DTO (`@JsonProperty`, `@JsonIgnore` respected); shared with mocks
