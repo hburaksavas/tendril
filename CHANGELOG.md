@@ -4,6 +4,8 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.14.0]
+
 ### Performance
 - Recordings no longer freeze when many recordings are kept: with 500 in a tab, losing the selected recording to a newer one took about 360 ms on the UI thread and now takes about 1 ms, and new recordings no longer make the list measure every row
 
