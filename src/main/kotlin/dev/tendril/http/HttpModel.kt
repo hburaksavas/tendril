@@ -3,6 +3,11 @@ package dev.tendril.http
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonParser
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.application.ApplicationManager
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -12,6 +17,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
 import kotlin.random.Random
 
 class ParsedRequest(val method: String, val url: String, val headers: List<Pair<String, String>>, val body: String?)
@@ -121,73 +131,153 @@ object HttpEnvironments {
 
 object HttpExecutor {
     const val CONNECT_SECONDS = 10L
-
-    /**
-     * A client for addresses outside the IDE: the IDE's proxy settings with their credentials (a company proxy that
-     * asks for a login gets it) and the IDE's trust store (system and user-accepted certificates).
-     */
-    fun client(connectTimeout: Duration): HttpClient {
-        val proxies = if (com.intellij.openapi.application.ApplicationManager.getApplication() == null) null
-        else runCatching { com.intellij.util.net.JdkProxyProvider.getInstance() }.getOrNull()
-        return HttpClient.newBuilder()
-            .connectTimeout(connectTimeout)
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .apply {
-                proxies?.let { proxy(it.proxySelector); authenticator(it.authenticator) }
-                runCatching { com.intellij.util.net.ssl.CertificateManager.getInstance().sslContext }.getOrNull()?.let { sslContext(it) }
-            }
-            .build()
-    }
-
     const val RESPONSE_SECONDS = 60L
 
-    fun send(request: ParsedRequest): HttpResult = sendAsync(request).get()
+    /**
+     * Requests go through `HttpURLConnection`, the stack the IDE itself uses: the IDE's proxy (manual, auto-detect or
+     * PAC) and its login, Windows integrated proxy login (NTLM, Kerberos) that `java.net.http` lacks, HTTP/1.1 (no
+     * HTTP/2 upgrade that some proxies and gateways never answer) and the IDE's trust store. Loopback addresses go direct.
+     */
+    fun send(request: ParsedRequest, responseTimeout: Duration = Duration.ofSeconds(RESPONSE_SECONDS)): HttpResult =
+        exchange(request, responseTimeout) {}
 
-    /** Sends [request]; cancelling the future abandons it. */
-    fun sendAsync(request: ParsedRequest): java.util.concurrent.CompletableFuture<HttpResult> {
-        val client = client(Duration.ofSeconds(CONNECT_SECONDS))
+    /** Sends [request] on a background thread; cancelling the future abandons it. */
+    fun sendAsync(request: ParsedRequest, responseTimeout: Duration = Duration.ofSeconds(RESPONSE_SECONDS)): CompletableFuture<HttpResult> {
+        val connection = AtomicReference<HttpURLConnection?>()
+        val future = object : CompletableFuture<HttpResult>() {
+            override fun cancel(mayInterruptIfRunning: Boolean): Boolean =
+                super.cancel(mayInterruptIfRunning).also { runCatching { connection.get()?.disconnect() } }
+        }
+        executor.execute {
+            if (future.isDone) return@execute
+            try {
+                future.complete(exchange(request, responseTimeout) { c -> connection.set(c); if (future.isCancelled) c.disconnect() })
+            } catch (e: Throwable) {
+                future.completeExceptionally(e)
+            }
+        }
+        return future
+    }
 
-        val publisher = request.body?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody()
-        val builder = HttpRequest.newBuilder(URI.create(request.url)).timeout(Duration.ofSeconds(RESPONSE_SECONDS))
-            .method(request.method, publisher)
-        for ((name, value) in request.headers) runCatching { builder.header(name, value) } // restricted ones are skipped
+    private val executor = Executors.newCachedThreadPool { r -> Thread(r, "Tendril HTTP request").apply { isDaemon = true } }
+
+    private fun exchange(request: ParsedRequest, responseTimeout: Duration, opened: (HttpURLConnection) -> Unit): HttpResult {
+        val uri = URI.create(request.url.trim())
+        require(uri.isAbsolute && uri.scheme.lowercase() in setOf("http", "https") && !uri.host.isNullOrBlank()) {
+            "an address starts with http:// or https:// and names a host"
+        }
+        val method = request.method.uppercase()
+        // HttpURLConnection refuses PATCH; that one method goes through java.net.http
+        if (method == "PATCH") return patch(uri, request, responseTimeout)
+
+        val url = uri.toURL()
+        val connection = (if (loopback(uri.host)) url.openConnection(Proxy.NO_PROXY) else url.openConnection()) as HttpURLConnection
+        opened(connection)
+        if (connection is HttpsURLConnection) ideSslContext()?.let { connection.sslSocketFactory = it.socketFactory }
+        connection.connectTimeout = Duration.ofSeconds(CONNECT_SECONDS).toMillis().toInt()
+        connection.readTimeout = responseTimeout.toMillis().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        connection.instanceFollowRedirects = true
+        connection.useCaches = false
+        connection.requestMethod = method
+        for ((name, value) in request.headers) connection.addRequestProperty(name, value) // the JDK drops restricted ones
 
         val started = System.nanoTime()
-        return client.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofByteArray()).thenApply { response ->
-            val millis = (System.nanoTime() - started) / 1_000_000
-            val bytes = response.body()
-            val headers = response.headers().map().entries.sortedBy { it.key }.flatMap { (k, vs) -> vs.map { k to it } }
-            HttpResult(response.statusCode(), headers, String(bytes, StandardCharsets.UTF_8), millis, bytes.size)
+        // a body on GET would turn it into a POST
+        if (method !in setOf("GET", "HEAD", "OPTIONS", "TRACE") && (request.body != null || method in setOf("POST", "PUT"))) {
+            val bytes = request.body.orEmpty().toByteArray(StandardCharsets.UTF_8)
+            connection.doOutput = true
+            connection.setFixedLengthStreamingMode(bytes.size)
+            connection.outputStream.use { it.write(bytes) }
         }
+        val status = connection.responseCode
+        val stream = if (status >= 400) connection.errorStream
+        else runCatching { connection.inputStream }.getOrElse { connection.errorStream ?: throw it }
+        val bytes = stream?.use { it.readAllBytes() } ?: ByteArray(0)
+        val millis = (System.nanoTime() - started) / 1_000_000
+        val headers = connection.headerFields.entries.filter { it.key != null }.sortedBy { it.key.lowercase() }
+            .flatMap { (k, vs) -> vs.map { k to it } }
+        return HttpResult(status, headers, String(bytes, StandardCharsets.UTF_8), millis, bytes.size)
+    }
+
+    private fun patch(uri: URI, request: ParsedRequest, responseTimeout: Duration): HttpResult {
+        val client = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(CONNECT_SECONDS))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .apply {
+                if (loopback(uri.host)) proxy(HttpClient.Builder.NO_PROXY)
+                else ProxySelector.getDefault()?.let { proxy(it) }
+                java.net.Authenticator.getDefault()?.let { authenticator(it) }
+                ideSslContext()?.let { sslContext(it) }
+            }
+            .build()
+        val builder = HttpRequest.newBuilder(uri).timeout(responseTimeout)
+            .method("PATCH", HttpRequest.BodyPublishers.ofString(request.body.orEmpty()))
+        for ((name, value) in request.headers) runCatching { builder.header(name, value) }
+        val started = System.nanoTime()
+        val response = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
+        val bytes = response.body()
+        val headers = response.headers().map().entries.sortedBy { it.key }.flatMap { (k, vs) -> vs.map { k to it } }
+        return HttpResult(response.statusCode(), headers, String(bytes, StandardCharsets.UTF_8), (System.nanoTime() - started) / 1_000_000, bytes.size)
+    }
+
+    private fun ideSslContext(): SSLContext? =
+        if (ApplicationManager.getApplication() == null) null
+        else runCatching { com.intellij.util.net.ssl.CertificateManager.getInstance().sslContext }.getOrNull()
+
+    private fun loopback(host: String?): Boolean {
+        val h = host?.trim('[', ']')?.lowercase() ?: return false
+        return h == "localhost" || h.endsWith(".localhost") || h.startsWith("127.") || h == "::1" || h == "0:0:0:0:0:0:0:1"
+    }
+
+    /** How a request to [uri] leaves this machine: `through proxy host:port`, or `direct`. */
+    internal fun route(uri: URI?): String {
+        if (uri == null || loopback(uri.host)) return "direct"
+        val proxy = runCatching { ProxySelector.getDefault()?.select(uri)?.firstOrNull() }.getOrNull()
+        val address = proxy?.address() as? InetSocketAddress
+        return if (proxy == null || proxy.type() == Proxy.Type.DIRECT || address == null) "direct"
+        else "through proxy ${address.hostString}:${address.port}"
     }
 
     /**
-     * Why a request to [url] failed, in words: the JDK's exceptions mostly carry no message (an unknown host and a
-     * closed port are both a bare `ConnectException`), so the cause chain is read.
+     * Why a request to [url] failed, in words: the JDK's exceptions are terse (an unknown host is only the host name),
+     * so the cause chain is read. Timeouts say whether a proxy was used, the usual question on a company network.
      */
-    fun describe(error: Throwable, url: String): String {
+    fun describe(error: Throwable, url: String, responseSeconds: Long = RESPONSE_SECONDS): String {
         val chain = generateSequence(error) { it.cause.takeIf { c -> c !== it } }.take(10).toList()
-        val uri = runCatching { URI.create(url) }.getOrNull()
+        val uri = runCatching { URI.create(url.trim()) }.getOrNull()
         val host = uri?.host ?: url
         val https = uri?.scheme.equals("https", ignoreCase = true)
         val address = uri?.let { "$host:${if (it.port > 0) it.port else if (https) 443 else 80}" } ?: url
         fun has(type: Class<*>) = chain.any { type.isInstance(it) }
         val message = chain.firstNotNullOfOrNull { it.message?.takeIf(String::isNotBlank) }
+        val messages = chain.mapNotNull { it.message }.joinToString(" ")
+        val route = route(uri)
+        val proxyHint = if (route == "direct") " It was sent directly, without a proxy: if this network needs one, set it in " +
+            "Settings | Appearance & Behavior | System Settings | HTTP Proxy" else " It was sent $route"
+        val connectTimeout = has(java.net.http.HttpConnectTimeoutException::class.java) ||
+            (has(java.net.SocketTimeoutException::class.java) && messages.contains("connect", ignoreCase = true))
         return when {
             has(java.nio.channels.UnresolvedAddressException::class.java) || has(java.net.UnknownHostException::class.java) ->
                 "Cannot resolve $host. Is it reachable from this machine (VPN, DNS, hosts file)?"
-            has(java.net.http.HttpConnectTimeoutException::class.java) ->
+            messages.contains("Unable to tunnel through proxy", ignoreCase = true) ->
+                "The proxy refused to connect to $address: $message. Check the proxy and its login in " +
+                    "Settings | Appearance & Behavior | System Settings | HTTP Proxy"
+            connectTimeout ->
                 "$address did not accept a connection${if (https) " or finish the TLS handshake" else ""} within $CONNECT_SECONDS s. " +
-                    "A firewall, VPN or proxy may be in the way"
-            has(java.net.http.HttpTimeoutException::class.java) -> "$address accepted the request but sent no response within $RESPONSE_SECONDS s"
-            has(javax.net.ssl.SSLException::class.java) && message?.contains("plaintext", ignoreCase = true) == true ->
+                    "A firewall, VPN or proxy may be in the way.$proxyHint"
+            has(java.net.http.HttpTimeoutException::class.java) || has(java.net.SocketTimeoutException::class.java) ->
+                "$address accepted the request but sent no response within $responseSeconds s.$proxyHint"
+            has(javax.net.ssl.SSLException::class.java) && (messages.contains("plaintext", ignoreCase = true) ||
+                messages.contains("Unsupported or unrecognized SSL message", ignoreCase = true)) ->
                 "$address does not speak HTTPS. Try http:// instead"
             has(javax.net.ssl.SSLHandshakeException::class.java) || has(java.security.cert.CertificateException::class.java) ->
                 "The TLS handshake with $host failed: ${message ?: "certificate not accepted"}"
             has(java.net.ConnectException::class.java) -> "Nothing answers at $address (connection refused)"
             has(java.io.IOException::class.java) && !https && message?.contains("reset", ignoreCase = true) == true ->
                 "$address closed the connection. If it serves HTTPS, use https://"
-            has(IllegalArgumentException::class.java) -> "Not a valid address: $url${message?.let { " ($it)" }.orEmpty()}"
+            has(IllegalArgumentException::class.java) || has(java.net.MalformedURLException::class.java) ->
+                "Not a valid address: $url${message?.let { " ($it)" }.orEmpty()}"
             else -> "${chain.last().javaClass.simpleName}${message?.let { ": $it" }.orEmpty()}"
         }
     }

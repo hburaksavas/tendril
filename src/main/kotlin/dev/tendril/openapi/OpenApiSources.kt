@@ -27,9 +27,6 @@ import org.jetbrains.yaml.psi.YAMLQuotedText
 import org.jetbrains.yaml.psi.YAMLScalar
 import org.jetbrains.yaml.psi.YAMLSequence
 import org.jetbrains.yaml.psi.YAMLValue
-import java.net.URI
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -146,7 +143,7 @@ object OpenApiSources {
         e is HttpStatus && e.code == 404 -> "$url answered 404. Is springdoc-openapi on its class path?"
         e is HttpStatus && e.code == 407 -> "$url: the proxy asks for a login. Set it in Settings | Appearance & Behavior | System Settings | HTTP Proxy"
         e is HttpStatus -> "$url answered ${e.code}"
-        else -> HttpExecutor.describe(e, url).let { text ->
+        else -> HttpExecutor.describe(e, url, READ_TIMEOUT.seconds).let { text ->
             val local = runCatching { java.net.URI.create(url).host }.getOrNull()?.let { it == "localhost" || it == "127.0.0.1" } == true
             if (local && text.endsWith("(connection refused)")) "$text. Is the application running?" else text
         }
@@ -155,15 +152,13 @@ object OpenApiSources {
     internal class HttpStatus(val code: Int) : Exception("HTTP $code")
 
     private fun fetch(url: String): String {
-        // the IDE's proxy and certificates, as a Feign service's address is often behind a company proxy
-        val client = HttpExecutor.client(Duration.ofSeconds(HttpExecutor.CONNECT_SECONDS))
         // springdoc builds the document on the first request after startup, which takes long in a large
         // application. The load runs on a pooled thread and a newer load discards its result, so waiting is harmless.
-        val request = HttpRequest.newBuilder(URI.create(url)).timeout(READ_TIMEOUT)
-            .header("Accept", "application/json, application/yaml;q=0.9, */*;q=0.5").GET().build()
-        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
-        if (response.statusCode() !in 200..299) throw HttpStatus(response.statusCode())
-        return response.body()
+        // HttpExecutor goes through the IDE's proxy and certificates, as a Feign service is often behind a company proxy.
+        val accept = "Accept" to "application/json, application/yaml;q=0.9, */*;q=0.5"
+        val response = HttpExecutor.send(dev.tendril.http.ParsedRequest("GET", url, listOf(accept), null), READ_TIMEOUT)
+        if (response.status !in 200..299) throw HttpStatus(response.status)
+        return response.body
     }
 
     /** JSON, or YAML (an `openapi.yaml` served as is). */

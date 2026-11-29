@@ -66,6 +66,52 @@ class HttpExecutorTest : TestCase() {
         }
     }
 
+    fun `test methods, bodies and headers reach the server`() {
+        val seen = mutableListOf<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { ex ->
+                val body = ex.requestBody.readAllBytes().toString(Charsets.UTF_8)
+                synchronized(seen) { seen += "${ex.requestMethod} ${ex.requestHeaders.getFirst("X-Trace")} $body" }
+                val out = "{\"ok\":true}".toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(if (ex.requestMethod == "DELETE") 404 else 200, out.size.toLong())
+                ex.responseBody.use { it.write(out) }
+            }
+            start()
+        }
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/orders"
+            for (method in listOf("GET", "POST", "PUT", "PATCH", "DELETE")) {
+                val body = if (method == "GET" || method == "DELETE") null else "{\"m\":\"$method\"}"
+                val result = HttpExecutor.send(ParsedRequest(method, url, listOf("X-Trace" to "t-$method"), body))
+                assertEquals(if (method == "DELETE") 404 else 200, result.status)
+                assertEquals("{\"ok\":true}", result.body)
+                assertTrue(result.headers.any { it.first.equals("Content-Type", true) && it.second == "application/json" })
+            }
+            assertEquals(
+                listOf("GET t-GET ", "POST t-POST {\"m\":\"POST\"}", "PUT t-PUT {\"m\":\"PUT\"}", "PATCH t-PATCH {\"m\":\"PATCH\"}", "DELETE t-DELETE "),
+                seen,
+            )
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    fun `test a silent server is a response timeout that names the route`() {
+        val server = ServerSocket(0)
+        val thread = Thread { runCatching { server.accept().use { Thread.sleep(3_000) } } }.apply { isDaemon = true; start() }
+        try {
+            val url = "http://127.0.0.1:${server.localPort}/slow"
+            val error = runCatching { HttpExecutor.send(ParsedRequest("GET", url, emptyList(), null), java.time.Duration.ofMillis(300)) }.exceptionOrNull()!!
+            val text = HttpExecutor.describe(error, url, 1)
+            assertTrue(text, text.startsWith("127.0.0.1:${server.localPort} accepted the request but sent no response within 1 s."))
+            assertTrue(text, "without a proxy" in text)
+        } finally {
+            server.close()
+            thread.join(4_000)
+        }
+    }
+
     fun `test an address that is not a URL`() {
         assertTrue(failure("orders-service/v1").startsWith("Not a valid address: orders-service/v1"))
     }
