@@ -4,6 +4,8 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.14.1]
+
 ### Recordings
 - Each tab clears its own recordings: Incoming, Outgoing and Messages have a clear button next to their filters, and the Clear all button is gone. After asking, it removes only what the tab held when asked; recordings that arrive meanwhile stay
 - "Errors only" is a toggle button next to the path filter instead of a checkbox, so the filter keeps its width in a narrow list
