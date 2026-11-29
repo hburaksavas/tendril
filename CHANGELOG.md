@@ -4,6 +4,8 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.13.2]
+
 ### HTTP client
 - Requests from the `.http` panel and the Recordings replay, and API Docs downloads, go through the IDE's own HTTP stack (`HttpURLConnection`) instead of `java.net.http`. Behind a company proxy this brings Windows integrated proxy login (NTLM, Kerberos), the IDE's auto-detect and PAC settings, and plain HTTP/1.1, where requests to external Feign services used to time out
 - A timeout says whether the request went through a proxy or directly; a proxy that refuses the tunnel is named as such
