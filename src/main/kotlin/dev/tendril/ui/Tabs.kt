@@ -36,6 +36,11 @@ internal class TabStrip(project: com.intellij.openapi.project.Project, parent: c
         infos.getOrNull(index)?.setText(title)
     }
 
+    /** A hidden tab keeps its place and comes back where it was. */
+    fun setHidden(content: javax.swing.JComponent, hidden: Boolean) {
+        infos.firstOrNull { it.component === content }?.let { if (it.isHidden != hidden) it.isHidden = hidden }
+    }
+
     fun select(content: javax.swing.JComponent) {
         infos.firstOrNull { it.component === content }?.let { tabs.select(it, true) }
     }
@@ -49,7 +54,7 @@ internal class TabStrip(project: com.intellij.openapi.project.Project, parent: c
 
 /** Shared chrome: a quiet hairline under a panel's top row and above its status line, instead of boxes. */
 internal object Chrome {
-    fun topRow(vertical: Int = 2, horizontal: Int = 4): javax.swing.border.Border? = JBUI.Borders.compound(
+    fun topRow(vertical: Int = 5, horizontal: Int = 8): javax.swing.border.Border? = JBUI.Borders.compound(
         JBUI.Borders.customLineBottom(com.intellij.ui.JBColor.border()), JBUI.Borders.empty(vertical, horizontal),
     )
 
@@ -60,22 +65,36 @@ internal object Chrome {
 
 /** Headers and body in one view: two captioned sections one above the other, the divider is draggable. */
 internal object Sections {
-    private fun captioned(title: String, content: javax.swing.JComponent) = javax.swing.JPanel(java.awt.BorderLayout()).apply {
-        add(
-            com.intellij.ui.components.JBLabel(title.uppercase()).apply {
-                foreground = com.intellij.ui.JBColor.GRAY
-                font = com.intellij.util.ui.UIUtil.getLabelFont(com.intellij.util.ui.UIUtil.FontSize.MINI)
-                border = Chrome.topRow(3, 8)
-            },
-            java.awt.BorderLayout.NORTH,
-        )
+    private fun caption(title: String) = com.intellij.ui.components.JBLabel(title.uppercase()).apply {
+        foreground = com.intellij.ui.JBColor.GRAY
+        font = com.intellij.util.ui.UIUtil.getLabelFont(com.intellij.util.ui.UIUtil.FontSize.MINI)
+        border = Chrome.topRow(3, 8)
+    }
+
+    private fun captioned(label: javax.swing.JLabel, content: javax.swing.JComponent) = javax.swing.JPanel(java.awt.BorderLayout()).apply {
+        add(label, java.awt.BorderLayout.NORTH)
         add(content, java.awt.BorderLayout.CENTER)
     }
 
-    fun stacked(
-        key: String, headersTitle: String, headers: javax.swing.JComponent, bodyTitle: String, body: javax.swing.JComponent,
-    ): javax.swing.JComponent = com.intellij.ui.OnePixelSplitter(true, key, 0.3f).apply {
-        firstComponent = captioned(headersTitle, headers)
-        secondComponent = captioned(bodyTitle, body)
+    fun stacked(key: String, headersTitle: String, headers: javax.swing.JComponent, bodyTitle: String, body: javax.swing.JComponent) =
+        Stacked(key, headersTitle, headers, bodyTitle, body)
+
+    /** When there are no headers their section goes away and the body's caption says so. */
+    class Stacked internal constructor(
+        key: String, private val headersTitle: String, headers: javax.swing.JComponent, private val bodyTitle: String,
+        body: javax.swing.JComponent,
+    ) : com.intellij.ui.OnePixelSplitter(true, key, 0.3f) {
+        private val bodyCaption = caption(bodyTitle)
+
+        init {
+            firstComponent = captioned(caption(headersTitle), headers)
+            secondComponent = captioned(bodyCaption, body)
+        }
+
+        fun setHeadersShown(shown: Boolean) {
+            firstComponent.isVisible = shown
+            bodyCaption.text = if (shown) bodyTitle.uppercase() else "${bodyTitle.uppercase()}   ·   NO ${headersTitle.uppercase()}"
+            revalidate()
+        }
     }
 }

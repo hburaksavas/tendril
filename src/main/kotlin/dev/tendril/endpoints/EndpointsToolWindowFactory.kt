@@ -129,7 +129,7 @@ internal fun toggleAction(text: String, icon: Icon, get: () -> Boolean, set: (Bo
 internal class EndpointsPanel(
     private val project: Project,
     private val host: RequestHost,
-    private val onCount: (Int) -> Unit,
+    private val onCount: (String) -> Unit,
 ) : JPanel(BorderLayout()), Disposable {
     private val root = DefaultMutableTreeNode()
     private val treeModel = DefaultTreeModel(root)
@@ -142,6 +142,7 @@ internal class EndpointsPanel(
         foreground = JBColor.GRAY
         font = UIUtil.getLabelFont(UIUtil.FontSize.SMALL)
         border = dev.tendril.ui.Chrome.statusLine()
+        isVisible = false
     }
     private val renderer = PainterTreeRenderer(::bindRow)
 
@@ -159,7 +160,7 @@ internal class EndpointsPanel(
     init {
         tree.isRootVisible = false
         tree.showsRootHandles = true
-        tree.cellRenderer = renderer
+        renderer.install(tree)
         search.textEditor.emptyText.text = "Filter by path, method or controller"
         tree.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
@@ -174,7 +175,7 @@ internal class EndpointsPanel(
         })
 
         val top = JPanel(BorderLayout()).apply {
-            border = dev.tendril.ui.Chrome.topRow(5, 8)
+            border = dev.tendril.ui.Chrome.topRow()
             add(
                 toolbarOf(
                     "TendrilEndpoints", this@EndpointsPanel,
@@ -214,7 +215,6 @@ internal class EndpointsPanel(
     fun show(endpoints: List<Endpoint>, baseUrl: String? = null) {
         all = endpoints
         this.baseUrl = baseUrl
-        onCount(endpoints.size)
         applyFilter()
     }
 
@@ -257,10 +257,10 @@ internal class EndpointsPanel(
         renderer.painter.primaryColumn = minOf(
             JBUI.scale(420), shown.maxOfOrNull { renderer.painter.measure(Palette.path(it.path)) } ?: 0,
         )
-        status.text = buildString {
-            append(if (shown.size == all.size) "${all.size} endpoints" else "${shown.size} of ${all.size} endpoints")
-            baseUrl?.let { append("   Base address $it") }
-        }
+        // the status line only speaks while a filter hides something
+        status.text = "${shown.size} of ${all.size} endpoints"
+        status.isVisible = shown.size != all.size && all.isNotEmpty()
+        onCount(listOfNotNull("${all.size}", baseUrl?.let { "base address $it" }).joinToString(", "))
 
         root.removeAllChildren()
         if (grouped) {
@@ -287,7 +287,6 @@ internal class EndpointsPanel(
             is String -> {
                 p.icon = AllIcons.Nodes.Class
                 p.primary = listOf(Fragment(item, bold = true))
-                p.secondary = listOf(Fragment("${all.count { it.className == item }} endpoints", Palette.MUTED))
             }
         }
     }

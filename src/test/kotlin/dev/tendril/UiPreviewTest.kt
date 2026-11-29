@@ -88,6 +88,57 @@ class UiPreviewTest : SpringTestCase() {
         return Recording.fromJson(o)!!
     }
 
+    private fun batchProject() {
+        myFixture.addClass("package org.springframework.batch.core; public interface Job {}")
+        myFixture.addClass("package org.springframework.batch.core; public interface Step {}")
+        myFixture.addClass(
+            """
+            package org.springframework.batch.core.job.builder;
+            import org.springframework.batch.core.*;
+            public class JobBuilder {
+                public JobBuilder start(Step step) { return this; }
+                public JobBuilder next(Step step) { return this; }
+                public Job build() { return null; }
+            }
+            """.trimIndent(),
+        )
+        myFixture.addClass(
+            """
+            package org.springframework.batch.core.step.builder;
+            import org.springframework.batch.core.Step;
+            public class StepBuilder {
+                public StepBuilder tasklet(Runnable task) { return this; }
+                public Step build() { return null; }
+            }
+            """.trimIndent(),
+        )
+        myFixture.addClass(
+            """
+            package app;
+            import org.springframework.batch.core.*;
+            import org.springframework.batch.core.job.builder.JobBuilder;
+            import org.springframework.batch.core.step.builder.StepBuilder;
+            import org.springframework.context.annotation.Bean;
+            public class BatchConfiguration {
+                @Bean Job importCustomersJob(Step prepareCustomerImport, Step finish) {
+                    return new JobBuilder().start(prepareCustomerImport).next(finish).build();
+                }
+                @Bean Step prepareCustomerImport(Runnable loadCustomersFromLegacyLedger) {
+                    return new StepBuilder().tasklet(loadCustomersFromLegacyLedger).build();
+                }
+                @Bean Step finish() { return null; }
+                @Bean Step standalone() { return null; }
+                @Bean Runnable loadCustomersFromLegacyLedger() { return () -> {}; }
+            }
+            """.trimIndent(),
+        )
+    }
+
+    private fun java.awt.Component.descendants(): Sequence<java.awt.Component> = sequence {
+        yield(this@descendants)
+        if (this@descendants is java.awt.Container) components.forEach { yieldAll(it.descendants()) }
+    }
+
     fun `test render the panels`() {
         sampleProject()
 
@@ -101,6 +152,28 @@ class UiPreviewTest : SpringTestCase() {
             FeignScanner.scan(project).map { FeignResolver.resolve(project, it, null) },
         )
         UiSnapshot.save(outgoing, "endpoints-outgoing", 820, 360)
+        UiSnapshot.save(incoming, "endpoints-incoming-narrow", 300, 360)
+        UiSnapshot.save(outgoing, "endpoints-outgoing-narrow", 300, 360)
+
+        val docs = dev.tendril.openapi.OpenApiPanel(project, host) {}.also { com.intellij.openapi.util.Disposer.register(testRootDisposable, it) }
+        val spec = dev.tendril.openapi.OpenApiParser.parseJson(
+            """
+            {"openapi":"3.0.1","info":{"title":"Shop","version":"1.0"},"paths":{
+              "/api/brands":{"get":{"tags":["brands"],"summary":"List all brands","responses":{"200":{"description":"OK"}}},
+                             "post":{"tags":["brands"],"summary":"Create a brand","responses":{"201":{"description":"Created"}}}},
+              "/api/brands/{id}":{"get":{"tags":["brands"],"summary":"Find a brand by its identifier",
+                "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}],"responses":{"200":{"description":"OK"}}}},
+              "/api/orders/{orderId}/items/{itemId}":{"get":{"tags":["orders"],"summary":"One item of an order","responses":{"200":{"description":"OK"}}}}
+            }}
+            """.trimIndent(),
+        )
+        docs.show(dev.tendril.openapi.LoadedDoc(
+            dev.tendril.openapi.ApiSource(dev.tendril.openapi.ApiSource.Kind.APPLICATION, "This application", "http://localhost:8080/v3/api-docs", null, null),
+            spec, null,
+        ))
+        docs.descendants().filterIsInstance<javax.swing.JTree>().first().setSelectionRow(1)
+        UiSnapshot.save(docs, "api-docs", 900, 380)
+        UiSnapshot.save(docs, "api-docs-narrow", 340, 600)
 
         UiSnapshot.save(EndpointsPanel(project, host) {}, "endpoints-empty", 820, 200)
 
@@ -139,6 +212,7 @@ class UiPreviewTest : SpringTestCase() {
         UiSnapshot.save(incomingPane, "recordings-incoming", 900, 380)
 
         UiSnapshot.save(incomingPane, "recordings-incoming-narrow", 650, 380)
+        UiSnapshot.save(incomingPane, "recordings-incoming-narrower", 480, 380)
 
         val outgoingPane = RecordingPane(project, RecordingKind.OUTGOING)
         val records = listOf(
@@ -170,6 +244,28 @@ class UiPreviewTest : SpringTestCase() {
             ),
         )
         UiSnapshot.save(messagePane, "recordings-messages", 900, 300)
+
+        val health = """
+            {"status":"UP","components":{"db":{"status":"UP","details":{"database":"PostgreSQL","validationQuery":"isValid()"}},
+             "diskSpace":{"status":"UP","details":{"total":499963174912,"free":91300069376}},
+             "rabbit":{"status":"DOWN","details":{"error":"Connection refused"}}}}
+        """.trimIndent()
+        val actuator = dev.tendril.actuator.ActuatorPanel(project) { _, done ->
+            done(Result.success(JsonParser.parseString(health).asJsonObject))
+        }.also { com.intellij.openapi.util.Disposer.register(testRootDisposable, it) }
+        actuator.descendants().filterIsInstance<com.intellij.ui.SearchTextField>().first().text = "http://localhost:8080/actuator"
+        actuator.refreshAll()
+        UiSnapshot.save(actuator, "actuator-health", 820, 320)
+        UiSnapshot.save(actuator, "actuator-health-narrow", 300, 320)
+
+        batchProject()
+        val batch = dev.tendril.batch.BatchJobsPanel(project).also { com.intellij.openapi.util.Disposer.register(testRootDisposable, it) }
+        val (jobs, steps) = dev.tendril.batch.BatchJobs.scan(project)
+        batch.show(jobs, steps)
+        // headless Metal cannot paint the collapsed-node icon, so every node is open in the preview
+        batch.descendants().filterIsInstance<javax.swing.JTree>().forEach { com.intellij.util.ui.tree.TreeUtil.expandAll(it) }
+        UiSnapshot.save(batch, "batch-jobs", 820, 300)
+        UiSnapshot.save(batch, "batch-jobs-narrow", 260, 300)
 
         val beans = dev.tendril.beans.BeansPanel(project)
         beans.show(

@@ -100,6 +100,7 @@ internal class OpenApiPanel(
         foreground = JBColor.GRAY
         font = UIUtil.getLabelFont(UIUtil.FontSize.SMALL)
         border = dev.tendril.ui.Chrome.statusLine()
+        isVisible = false
     }
     private var loaded: LoadedDoc? = null
     private var updatingSources = false
@@ -108,7 +109,7 @@ internal class OpenApiPanel(
     init {
         tree.isRootVisible = false
         tree.showsRootHandles = true
-        tree.cellRenderer = renderer
+        renderer.install(tree)
         tree.addTreeSelectionListener { showDetail() }
         tree.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
@@ -128,60 +129,59 @@ internal class OpenApiPanel(
             (sources.selectedItem as? ApiSource)?.let { props.setValue(SOURCE_KEY, it.key); load(it) }
         }
 
-        val top = JPanel(BorderLayout()).apply {
-            border = dev.tendril.ui.Chrome.topRow(5, 8)
+        // one row: reload, the document, the filter, and the rarely used address actions behind a menu
+        val addresses = DefaultActionGroup("Addresses", true).apply {
+            templatePresentation.icon = AllIcons.Actions.More
+            add(object : DumbAwareAction("Add Address…", "Add the address of an OpenAPI document", AllIcons.General.Add) {
+                override fun actionPerformed(e: AnActionEvent) = addAddress()
+            })
+            add(object : DumbAwareAction("Remove Address", "Remove the selected address you added", AllIcons.General.Remove) {
+                override fun actionPerformed(e: AnActionEvent) = removeAddress()
+                override fun update(e: AnActionEvent) {
+                    e.presentation.isEnabled = (sources.selectedItem as? ApiSource)?.kind == ApiSource.Kind.URL
+                }
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            })
+        }
+        val top = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+            border = dev.tendril.ui.Chrome.topRow()
             add(
                 toolbarOf(
                     "TendrilApiDocs", this@OpenApiPanel,
                     object : DumbAwareAction("Reload", "Fetch the document again", AllIcons.Actions.Refresh) {
                         override fun actionPerformed(e: AnActionEvent) = refresh()
                     },
-                    object : DumbAwareAction("Add Address…", "Add the address of an OpenAPI document", AllIcons.General.Add) {
-                        override fun actionPerformed(e: AnActionEvent) = addAddress()
-                    },
-                    object : DumbAwareAction("Remove Address", "Remove the selected address you added", AllIcons.General.Remove) {
-                        override fun actionPerformed(e: AnActionEvent) = removeAddress()
-                        override fun update(e: AnActionEvent) {
-                            e.presentation.isEnabled = (sources.selectedItem as? ApiSource)?.kind == ApiSource.Kind.URL
-                        }
-                        override fun getActionUpdateThread() = ActionUpdateThread.EDT
-                    },
                 ),
                 BorderLayout.WEST,
             )
-            add(sources, BorderLayout.CENTER)
-            add(search, BorderLayout.SOUTH)
+            add(JPanel(java.awt.GridLayout(1, 2, JBUI.scale(6), 0)).apply {
+                isOpaque = false
+                add(sources)
+                add(search)
+            }, BorderLayout.CENTER)
+            add(toolbarOf("TendrilApiDocsAddresses", this@OpenApiPanel, addresses), BorderLayout.EAST)
         }
 
-        val detailPanel = JPanel(BorderLayout()).apply {
-            add(
-                JPanel(BorderLayout()).apply {
-                    border = dev.tendril.ui.Chrome.topRow(2, 4)
-                    add(
-                        toolbarOf(
-                            "TendrilApiDocsDetail", this,
-                            object : DumbAwareAction("Send Request", "Open the operation as a .http request", AllIcons.Actions.Execute) {
-                                override fun actionPerformed(e: AnActionEvent) { selected()?.let(::send) }
-                                override fun update(e: AnActionEvent) { e.presentation.isEnabled = selected() != null }
-                                override fun getActionUpdateThread() = ActionUpdateThread.EDT
-                            },
-                            object : DumbAwareAction("Go to Source", "The controller method or Feign call of the operation", AllIcons.Actions.EditSource) {
-                                override fun actionPerformed(e: AnActionEvent) { selected()?.let(::goToSource) }
-                                override fun update(e: AnActionEvent) { e.presentation.isEnabled = selected() != null }
-                                override fun getActionUpdateThread() = ActionUpdateThread.EDT
-                            },
-                        ),
-                        BorderLayout.WEST,
-                    )
-                },
-                BorderLayout.NORTH,
-            )
-            add(ScrollPaneFactory.createScrollPane(detail, true), BorderLayout.CENTER)
+        // Send and Go to Source live in the page itself, as links under the operation's title
+        detail.addHyperlinkListener { e ->
+            if (e.eventType != javax.swing.event.HyperlinkEvent.EventType.ACTIVATED) return@addHyperlinkListener
+            val op = selected() ?: return@addHyperlinkListener
+            when (e.description) {
+                SEND_LINK -> send(op)
+                SOURCE_LINK -> goToSource(op)
+            }
         }
 
-        val splitter = JBSplitter(false, "tendril.apiDocs.split", 0.45f).apply {
+        // side by side when there is room, one above the other in a narrow window
+        val splitter = object : JBSplitter(false, "tendril.apiDocs.split", 0.45f) {
+            override fun doLayout() {
+                val vertical = width < JBUI.scale(NARROW)
+                if (orientation != vertical) orientation = vertical
+                super.doLayout()
+            }
+        }.apply {
             firstComponent = ScrollPaneFactory.createScrollPane(tree, true)
-            secondComponent = detailPanel
+            secondComponent = ScrollPaneFactory.createScrollPane(detail, true)
         }
         add(top, BorderLayout.NORTH)
         loading.add(splitter, BorderLayout.CENTER)
@@ -210,7 +210,6 @@ internal class OpenApiPanel(
 
     private fun load(source: ApiSource) {
         val mine = ++generation
-        status.text = "Loading ${source.url ?: source.label}…"
         startLoading("Loading ${source.label.substringBefore("  ")}")
         ApplicationManager.getApplication().executeOnPooledThread {
             val result = OpenApiSources.load(project, source)
@@ -236,19 +235,23 @@ internal class OpenApiPanel(
         loading.stopLoading()
     }
 
-    private fun show(result: LoadedDoc) {
+    internal fun show(result: LoadedDoc) {
         loaded = result
         onCount(result.doc?.operations?.size ?: 0)
         rebuild()
         val doc = result.doc
+        // the status line only warns: the document is an old copy, or did not load; the rest is in the tooltip
         status.text = when {
             doc == null -> result.error ?: "Nothing loaded"
-            result.cachedAt != null ->
-                "${doc.title} ${doc.version}   ${doc.operations.size} operations   Last copy from " +
-                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(result.cachedAt)) + ": ${result.error}"
-            else -> "${doc.title} ${doc.version}   ${doc.operations.size} operations   ${result.source.url ?: result.source.file?.presentableUrl.orEmpty()}"
+            result.cachedAt != null -> "Last copy from " +
+                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(result.cachedAt)) + ": ${result.error}"
+            else -> ""
         }
-        status.foreground = if (doc == null || result.cachedAt != null) JBColor.ORANGE else JBColor.GRAY
+        status.foreground = JBColor.ORANGE
+        status.isVisible = status.text.isNotEmpty()
+        sources.toolTipText = clientsTooltip(result.source) ?: doc?.let {
+            "${it.title} ${it.version}, ${it.operations.size} operations, ${result.source.url ?: result.source.file?.presentableUrl.orEmpty()}"
+        }
     }
 
     private fun rebuild() {
@@ -280,7 +283,7 @@ internal class OpenApiPanel(
         val byTag = linkedMapOf<String, MutableList<ApiOperation>>()
         for (op in shown) byTag.getOrPut(op.tags.firstOrNull() ?: "default") { mutableListOf() } += op
         for ((tag, ops) in byTag) {
-            val node = DefaultMutableTreeNode(TagNode(tag, ops.size))
+            val node = DefaultMutableTreeNode(TagNode(tag))
             ops.forEach { node.add(DefaultMutableTreeNode(it)) }
             root.add(node)
         }
@@ -289,7 +292,7 @@ internal class OpenApiPanel(
         showEmpty("Select an operation")
     }
 
-    private class TagNode(val name: String, val count: Int)
+    private class TagNode(val name: String)
 
     private fun bindRow(p: RowPainter, item: Any?) {
         when (item) {
@@ -302,7 +305,6 @@ internal class OpenApiPanel(
             is TagNode -> {
                 p.icon = AllIcons.Nodes.Folder
                 p.primary = listOf(Fragment(item.name, bold = true))
-                p.secondary = listOf(Fragment("${item.count} operations", Palette.MUTED))
             }
         }
     }
@@ -314,7 +316,7 @@ internal class OpenApiPanel(
         val op = selected()
         val doc = loaded?.doc
         if (op == null || doc == null) return showEmpty("Select an operation")
-        detail.text = OpenApiHtml.page(doc, op)
+        detail.text = OpenApiHtml.page(doc, op, links = mapOf(SEND_LINK to "Send request", SOURCE_LINK to "Go to source"))
         detail.caretPosition = 0
     }
 
@@ -414,5 +416,10 @@ internal class OpenApiPanel(
 
     private companion object {
         const val SOURCE_KEY = "tendril.apiDocs.source"
+        const val SEND_LINK = "tendril:send"
+        const val SOURCE_LINK = "tendril:source"
+
+        /** Below this width the list and the details stack. */
+        const val NARROW = 640
     }
 }

@@ -24,7 +24,7 @@ import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.pom.Navigatable
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.search.GlobalSearchScope
-import com.intellij.ui.ColoredTreeCellRenderer
+import com.intellij.util.ui.JBUI
 import com.intellij.ui.JBColor
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.SimpleTextAttributes
@@ -32,6 +32,9 @@ import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.components.JBTabbedPane
 import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.treeStructure.Tree
+import dev.tendril.ui.Fragment
+import dev.tendril.ui.Palette
+import dev.tendril.ui.PainterTreeRenderer
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.tree.TreeUtil
 import dev.tendril.endpoints.EndpointRequests
@@ -52,17 +55,15 @@ import javax.swing.event.DocumentListener
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
 
-/** Reads the Actuator endpoints (health, beans, mappings, env) of a running Spring Boot app. */
+/**
+ * Reads the Actuator endpoints of a running Spring Boot app: what only the running application knows (health,
+ * environment, log levels, auto-configuration). Beans and request mappings are in the project's own windows.
+ */
 class ActuatorToolWindowFactory : ToolWindowFactory, DumbAware {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
         val panel = ActuatorPanel(project)
         Disposer.register(toolWindow.disposable, panel)
         toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(panel, "", false))
-        toolWindow.setTitleActions(
-            listOf(object : AnAction("Refresh", "Fetch the actuator data again", AllIcons.Actions.Refresh) {
-                override fun actionPerformed(e: AnActionEvent) = panel.refreshAll()
-            }),
-        )
     }
 }
 
@@ -75,6 +76,9 @@ internal data class ActuatorNode(
     /** Identifier used by context-menu actions (e.g. a logger name). */
     val key: String? = null,
     val children: List<ActuatorNode> = emptyList(),
+    /** A short state in a coloured chip before the label: a health status, a log level. */
+    val badge: String? = null,
+    val badgeColor: java.awt.Color? = null,
 )
 
 internal class ActuatorPanel(
@@ -96,13 +100,11 @@ internal class ActuatorPanel(
     private val tabs = dev.tendril.ui.TabStrip(project, this)
     private val views = listOf(
         ActuatorView("Health", "health", ::parseHealth),
-        ActuatorView("Beans", "beans", ::parseBeans),
-        ActuatorView("Mappings", "mappings", ::parseMappings),
         ActuatorView("Env", "env", ::parseEnv),
         ActuatorView("Loggers", "loggers", ::parseLoggers),
         ActuatorView("Conditions", "conditions", ::parseConditions),
     )
-    private val loggersView = views[4]
+    private val loggersView = views.first { it.path == "loggers" }
 
     init {
         val top = JPanel(BorderLayout()).apply {
@@ -251,20 +253,19 @@ private class ActuatorView(
     private val tree = Tree(model)
     private val search = SearchTextField()
     private var nodes: List<ActuatorNode> = emptyList()
+    private val renderer = PainterTreeRenderer { p, item ->
+        val n = item as? ActuatorNode ?: return@PainterTreeRenderer
+        p.badge = n.badge
+        p.badgeColor = n.badgeColor ?: Palette.OTHER
+        p.primary = listOf(Fragment(n.label, n.color?.fgColor, bold = ((n.color?.style ?: 0) and SimpleTextAttributes.STYLE_BOLD) != 0 || n.children.isNotEmpty() && n.badge == null))
+        p.secondary = if (n.detail.isEmpty()) emptyList() else listOf(Fragment(n.detail, Palette.MUTED))
+    }
     val component = JPanel(BorderLayout())
 
     init {
         tree.isRootVisible = false
         tree.showsRootHandles = true
-        tree.cellRenderer = object : ColoredTreeCellRenderer() {
-            override fun customizeCellRenderer(
-                t: JTree, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, hasFocus: Boolean,
-            ) {
-                val n = (value as? DefaultMutableTreeNode)?.userObject as? ActuatorNode ?: return
-                append(n.label, n.color ?: SimpleTextAttributes.REGULAR_ATTRIBUTES)
-                if (n.detail.isNotEmpty()) append("   ${n.detail}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-            }
-        }
+        renderer.install(tree)
         tree.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
                 if (e.clickCount != 2) return
@@ -306,8 +307,19 @@ private class ActuatorView(
 
     fun show(json: JsonObject) {
         nodes = parse(json)
+        measureColumns()
         tree.emptyText.text = "Nothing matches"
         rebuild()
+    }
+
+    /** The same columns as the other windows: one chip width and one label width per view, set when the data changes. */
+    private fun measureColumns() {
+        val all = generateSequence(nodes) { level -> level.flatMap { it.children }.takeIf { it.isNotEmpty() } }.flatten().toList()
+        renderer.painter.font = tree.font
+        renderer.painter.badgeWidth = all.mapNotNull { it.badge }.takeIf { it.isNotEmpty() }?.let { renderer.painter.badgeColumn(it) } ?: 0
+        renderer.painter.primaryColumn = minOf(
+            JBUI.scale(320), all.filter { it.detail.isNotEmpty() }.maxOfOrNull { renderer.painter.measure(listOf(Fragment(it.label))) } ?: 0,
+        )
     }
 
     private fun rebuild() {
@@ -349,65 +361,9 @@ private fun parseHealth(json: JsonObject): List<ActuatorNode> {
             if (v.isJsonObject) v.obj()?.let { kids += node(k, it) }
             else kids += ActuatorNode(k, v.toString().trim('"'))
         }
-        return ActuatorNode("$name: $status", color = color, children = kids)
+        return ActuatorNode(name, badge = status, badgeColor = color.fgColor, children = kids)
     }
     return listOf(node("application", json))
-}
-
-private fun parseBeans(json: JsonObject): List<ActuatorNode> {
-    val contexts = json.get("contexts").obj() ?: return emptyList()
-    val out = mutableListOf<ActuatorNode>()
-    for ((ctxName, ctx) in contexts.entrySet()) {
-        val beans = ctx.obj()?.get("beans").obj() ?: continue
-        val kids = beans.entrySet().sortedBy { it.key }.map { (name, b) ->
-            val o = b.obj()
-            val type = o?.str("type").orEmpty()
-            val deps = o?.get("dependencies")?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty()
-            ActuatorNode(
-                label = name,
-                detail = type.substringAfterLast('.') + "  (${o?.str("scope") ?: "?"})",
-                fqn = type.takeIf { it.isNotEmpty() },
-                children = if (deps.isEmpty()) emptyList() else listOf(
-                    ActuatorNode("depends on", color = SimpleTextAttributes.GRAYED_ATTRIBUTES,
-                        children = deps.map { ActuatorNode(it) }),
-                ),
-            )
-        }
-        out += ActuatorNode(ctxName, "${kids.size} beans", children = kids)
-    }
-    return out
-}
-
-private fun parseMappings(json: JsonObject): List<ActuatorNode> {
-    val contexts = json.get("contexts").obj() ?: return emptyList()
-    val out = mutableListOf<ActuatorNode>()
-    for ((ctxName, ctx) in contexts.entrySet()) {
-        val servlets = ctx.obj()?.get("mappings").obj()?.get("dispatcherServlets").obj() ?: continue
-        val rows = mutableListOf<ActuatorNode>()
-        for ((_, list) in servlets.entrySet()) {
-            if (!list.isJsonArray) continue
-            for (m in list.asJsonArray) {
-                val o = m.obj() ?: continue
-                val cond = o.get("details").obj()?.get("requestMappingConditions").obj()
-                val methods = cond?.get("methods")?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty()
-                val patterns = cond?.get("patterns")?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty()
-                val handler = o.str("handler").orEmpty()
-                val verb = methods.joinToString("|").ifEmpty { "ANY" }
-                val fqn = handler.substringBefore('#').takeIf { '#' in handler && it.contains('.') }
-                rows += ActuatorNode(
-                    label = "${verb.padEnd(7)} ${patterns.joinToString(", ").ifEmpty { o.str("predicate").orEmpty() }}",
-                    detail = handler.substringAfterLast('.'),
-                    color = SimpleTextAttributes(
-                        SimpleTextAttributes.STYLE_BOLD,
-                        when (verb) { "GET" -> UP.fgColor; "DELETE" -> DOWN.fgColor; else -> OTHER.fgColor },
-                    ),
-                    fqn = fqn,
-                )
-            }
-        }
-        out += ActuatorNode(ctxName, "${rows.size} mappings", children = rows.sortedBy { it.label })
-    }
-    return out
 }
 
 private fun parseEnv(json: JsonObject): List<ActuatorNode> {
@@ -420,7 +376,7 @@ private fun parseEnv(json: JsonObject): List<ActuatorNode> {
             val value = v.obj()?.get("value")?.let { if (it.isJsonPrimitive) it.asString else it.toString() }.orEmpty()
             ActuatorNode(k, value)
         }
-        out += ActuatorNode(o.str("name").orEmpty(), "${props.size}", children = props)
+        out += ActuatorNode(o.str("name").orEmpty(), children = props)
     }
     return out
 }
@@ -433,14 +389,15 @@ private fun parseLoggers(json: JsonObject): List<ActuatorNode> {
         val effective = o?.str("effectiveLevel") ?: "?"
         val configured = o?.str("configuredLevel")
         val color = when (effective) {
-            "TRACE", "DEBUG" -> OTHER
-            "ERROR", "OFF" -> DOWN
-            else -> null
+            "TRACE", "DEBUG" -> OTHER.fgColor
+            "ERROR", "OFF" -> DOWN.fgColor
+            else -> Palette.OTHER
         }
         ActuatorNode(
             label = name,
-            detail = effective + (configured?.let { "  (configured: $it)" } ?: ""),
-            color = color,
+            detail = configured?.let { "set to $it" }.orEmpty(),
+            badge = effective,
+            badgeColor = color,
             fqn = name.takeIf { it.substringAfterLast('.').firstOrNull()?.isUpperCase() == true },
             key = name,
         )
@@ -474,5 +431,6 @@ private fun parseConditions(json: JsonObject): List<ActuatorNode> {
             ),
         )
     }
-    return out
+    // one application context is the usual case: no level for it
+    return out.singleOrNull()?.children ?: out
 }

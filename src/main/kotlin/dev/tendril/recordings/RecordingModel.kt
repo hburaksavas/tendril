@@ -116,7 +116,7 @@ class RecordingStore(val project: Project) : Disposable {
     @Volatile
     var lastContact: Long = 0
 
-    /** How many recordings of each kind are kept; the user sets it in the Recordings window. */
+    /** How many recordings of each kind are kept; the user sets it in the Tendril settings. */
     var max: Int
         get() = PropertiesComponent.getInstance(project).getInt(MAX_KEY, DEFAULT_MAX).coerceIn(1, LIMIT)
         set(value) {

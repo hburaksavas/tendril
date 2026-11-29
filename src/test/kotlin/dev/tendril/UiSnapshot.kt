@@ -39,6 +39,9 @@ object UiSnapshot {
         if (c is Container) c.components.forEach { attach(it, show) }
     }
 
+    /** Lays [c] and everything in it out, as a frame would before painting. */
+    fun layoutForBenchmark(c: Component) = layoutAll(c)
+
     private fun layoutAll(c: Component) {
         c.doLayout()
         if (c is Container) c.components.forEach(::layoutAll)

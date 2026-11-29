@@ -66,6 +66,7 @@ internal class FeignPanel(
         foreground = JBColor.GRAY
         font = UIUtil.getLabelFont(UIUtil.FontSize.SMALL)
         border = dev.tendril.ui.Chrome.statusLine()
+        isVisible = false
     }
     private val renderer = PainterTreeRenderer(::bindRow)
     private var all: List<FeignClientInfo> = emptyList()
@@ -74,7 +75,7 @@ internal class FeignPanel(
     init {
         tree.isRootVisible = false
         tree.showsRootHandles = true
-        tree.cellRenderer = renderer
+        renderer.install(tree)
         tree.rowHeight = 0
         search.textEditor.emptyText.text = "Filter by client, address or path"
         tree.addMouseListener(object : MouseAdapter() {
@@ -106,7 +107,7 @@ internal class FeignPanel(
             override fun removeUpdate(e: DocumentEvent) = applyFilter()
             override fun changedUpdate(e: DocumentEvent) = applyFilter()
         })
-        profiles.toolTipText = "Spring profile used to resolve addresses"
+        profiles.toolTipText = "Profile: the Spring profile used to resolve the addresses"
         profiles.addActionListener {
             if (updatingProfiles) return@addActionListener
             val selected = profiles.selectedItem as? String
@@ -122,22 +123,25 @@ internal class FeignPanel(
                     object : AnAction("Refresh", "Scan the project again", AllIcons.Actions.Refresh), DumbAware {
                         override fun actionPerformed(e: AnActionEvent) = refresh()
                     },
-                    object : AnAction(
-                        "Write http-client.env.json",
-                        "Write the address of every client, per profile, to an HTTP client environment file",
-                        AllIcons.Actions.MenuSaveall,
-                    ), DumbAware {
-                        override fun actionPerformed(e: AnActionEvent) = generateEnvFile()
-                    },
                 ),
             )
-            add(JBLabel("Profile").apply { labelFor = profiles })
             add(profiles)
         }
+        val more = DefaultActionGroup("More", true).apply {
+            templatePresentation.icon = AllIcons.Actions.More
+            add(object : AnAction(
+                "Write http-client.env.json",
+                "Write the address of every client, per profile, to an HTTP client environment file",
+                AllIcons.Actions.MenuSaveall,
+            ), DumbAware {
+                override fun actionPerformed(e: AnActionEvent) = generateEnvFile()
+            })
+        }
         val top = JPanel(BorderLayout()).apply {
-            border = dev.tendril.ui.Chrome.topRow(5, 8)
+            border = dev.tendril.ui.Chrome.topRow()
             add(left, BorderLayout.WEST)
             add(search, BorderLayout.CENTER)
+            add(toolbarOf("TendrilFeignMore", this@FeignPanel, more), BorderLayout.EAST)
         }
         add(top, BorderLayout.NORTH)
         add(ScrollPaneFactory.createScrollPane(tree, true), BorderLayout.CENTER)
@@ -193,11 +197,6 @@ internal class FeignPanel(
             JBUI.scale(380),
             all.flatMap { i -> i.def.calls.map { renderer.painter.measure(Palette.path(FeignRequests.path(i, it))) } }.maxOrNull() ?: 0,
         )
-        val unresolved = all.count { it.resolution.url == null }
-        status.text = buildString {
-            append("${all.size} clients   ${calls.size} calls")
-            if (unresolved > 0) append("   $unresolved without an address")
-        }
 
         root.removeAllChildren()
         for (info in all) {
@@ -212,6 +211,15 @@ internal class FeignPanel(
         }
         treeModel.reload()
         TreeUtil.expandAll(tree)
+
+        // the status line only speaks when something needs doing, or while a filter hides calls
+        val unresolved = all.count { it.resolution.url == null }
+        val shownCalls = (0 until root.childCount).sumOf { root.getChildAt(it).childCount }
+        status.text = listOfNotNull(
+            "$shownCalls of ${calls.size} calls".takeIf { shownCalls != calls.size },
+            (if (unresolved == 1) "1 client without an address" else "$unresolved clients without an address").takeIf { unresolved > 0 },
+        ).joinToString("   ")
+        status.isVisible = status.text.isNotEmpty()
     }
 
     private fun bindRow(p: RowPainter, item: Any?) {
@@ -222,6 +230,7 @@ internal class FeignPanel(
                 val url = info.resolution.url
                 val name = info.name.takeIf { it.isNotBlank() && !it.contains("\${") } ?: info.def.className
                 p.primary = listOf(Fragment(name, bold = true))
+                p.secondaryFirst = url == null // the missing address and its link matter more than the whole name
                 p.secondary = if (url != null) listOf(Fragment(displayPath(url))) else listOf(
                     Fragment("No address   ", Palette.FAILED, bold = true),
                     Fragment(SET_ADDRESS, JBColor.namedColor("Link.activeForeground", JBColor.BLUE)),

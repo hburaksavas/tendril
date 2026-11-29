@@ -101,6 +101,15 @@ internal class RowPainter : JComponent() {
     /** A right-aligned row never asks for more width than the list gives it, so the list does not scroll sideways. */
     var rightAligned: Boolean = false
 
+    /**
+     * When set (trees), the row never asks for more than this width: the secondary text is shortened or dropped
+     * first, then the main text is shortened, so the tree does not scroll sideways.
+     */
+    var fitWidth: Int = 0
+
+    /** In a row that has to shrink, keep the secondary text whole and shorten the main text instead. */
+    var secondaryFirst: Boolean = false
+
     init {
         isOpaque = false
     }
@@ -118,11 +127,29 @@ internal class RowPainter : JComponent() {
         run(g2)
     }
 
+    /** The fonts and metrics of one base font; a renderer paints every row with the same font, so they are kept. */
+    private class Fonts(val base: Font, metrics: (Font) -> FontMetrics) {
+        val bold: Font = base.deriveFont(Font.BOLD)
+        val chip: Font = base.deriveFont(Font.BOLD, base.size2D - 1f)
+        val regularMetrics = metrics(base)
+        val boldMetrics = metrics(bold)
+        val chipMetrics = metrics(chip)
+    }
+
+    private var fonts: Fonts? = null
+
+    private fun fonts(): Fonts {
+        val base = font ?: UIUtil.getLabelFont()
+        fonts?.let { if (it.base == base) return it }
+        return Fonts(base, ::getFontMetrics).also { fonts = it }
+    }
+
     /** Lays the row out; paints it when [g] is given. Returns the width used. */
     private fun run(g: Graphics2D?): Int {
-        val base = font ?: UIUtil.getLabelFont()
-        val regular = getFontMetrics(base)
-        val bold = getFontMetrics(base.deriveFont(Font.BOLD))
+        val f = fonts()
+        val base = f.base
+        val regular = f.regularMetrics
+        val bold = f.boldMetrics
         val baseline = (height - regular.height) / 2 + regular.ascent
         var x = JBUI.scale(8)
 
@@ -132,8 +159,8 @@ internal class RowPainter : JComponent() {
         }
 
         badge?.let { text ->
-            val chipFont = base.deriveFont(Font.BOLD, base.size2D - 1f)
-            val chip = getFontMetrics(chipFont)
+            val chipFont = f.chip
+            val chip = f.chipMetrics
             val padX = JBUI.scale(6)
             val w = if (badgeWidth > 0) badgeWidth else chip.stringWidth(text) + 2 * padX
             if (g != null) {
@@ -163,6 +190,7 @@ internal class RowPainter : JComponent() {
             val secondaryEnd = draw(g, secondary, start, firstBaseline + regular.height + JBUI.scale(2), regular, bold, base)
             return maxOf(primaryEnd, secondaryEnd)
         }
+        if (fitWidth > 0) return fitted(g, start, baseline, regular, bold, base)
         x = draw(g, primary, x, baseline, regular, bold, base)
         if (secondary.isNotEmpty()) {
             x = maxOf(x, start + primaryColumn) + JBUI.scale(14)
@@ -171,12 +199,38 @@ internal class RowPainter : JComponent() {
         return x
     }
 
+    /** The one-line layout of a row that must end before [fitWidth]; returns the width used. */
+    private fun fitted(g: Graphics2D?, start: Int, baseline: Int, regular: FontMetrics, bold: FontMetrics, base: Font): Int {
+        val end = fitWidth - JBUI.scale(12)
+        val gap = JBUI.scale(14)
+        val primaryWidth = measure(primary)
+        val secondaryWidth = measure(secondary)
+        // the secondary column starts at the same x in every row, unless the window is too narrow to keep it there
+        val column = minOf(primaryColumn, ((end - start) * 0.6).toInt())
+        val secondaryX = maxOf(start + primaryWidth, start + column) + gap
+        if (secondary.isEmpty() || secondaryX + secondaryWidth <= end) {
+            val primaryEnd = draw(g, fit(primary, end - start, regular, bold), start, baseline, regular, bold, base)
+            if (secondary.isEmpty()) return primaryEnd
+            return draw(g, secondary, secondaryX, baseline, regular, bold, base)
+        }
+        if (secondaryFirst) {
+            val x = maxOf(start, end - secondaryWidth)
+            draw(g, fit(primary, x - gap - start, regular, bold), start, baseline, regular, bold, base)
+            return draw(g, fit(secondary, end - x, regular, bold), x, baseline, regular, bold, base)
+        }
+        if (end - secondaryX >= JBUI.scale(60)) {
+            draw(g, primary, start, baseline, regular, bold, base)
+            return draw(g, fit(secondary, end - secondaryX, regular, bold), secondaryX, baseline, regular, bold, base)
+        }
+        return draw(g, fit(primary, end - start, regular, bold), start, baseline, regular, bold, base)
+    }
+
     private fun draw(g: Graphics2D?, parts: List<Fragment>, from: Int, baseline: Int, regular: FontMetrics, bold: FontMetrics, base: Font): Int {
         var x = from
         for (f in parts) {
             val metrics = if (f.bold) bold else regular
             if (g != null) {
-                g.font = if (f.bold) base.deriveFont(Font.BOLD) else base
+                g.font = if (f.bold) fonts().bold else base
                 g.color = if (selected) selectedForeground else f.color ?: normalForeground
                 g.drawString(f.text, x, baseline)
             }
@@ -198,10 +252,15 @@ internal class RowPainter : JComponent() {
                 used += w
                 continue
             }
-            var text = f.text
-            val ellipsis = m.stringWidth("…")
-            while (text.isNotEmpty() && used + m.stringWidth(text) + ellipsis > room) text = text.dropLast(1)
-            out += Fragment(text + "…", f.color, f.bold)
+            // the longest start of the text that fits with the ellipsis, found by halving
+            val left = room - used - m.stringWidth("…")
+            var low = 0
+            var high = f.text.length
+            while (low < high) {
+                val mid = (low + high + 1) / 2
+                if (m.stringWidth(f.text.substring(0, mid)) <= left) low = mid else high = mid - 1
+            }
+            out += Fragment(f.text.substring(0, low) + "…", f.color, f.bold)
             return out
         }
         return out
@@ -209,16 +268,13 @@ internal class RowPainter : JComponent() {
 
     /** Natural width of [parts], to size a column. */
     fun measure(parts: List<Fragment>): Int {
-        val base = font ?: UIUtil.getLabelFont()
-        val regular = getFontMetrics(base)
-        val bold = getFontMetrics(base.deriveFont(Font.BOLD))
-        return parts.sumOf { (if (it.bold) bold else regular).stringWidth(it.text) }
+        val f = fonts()
+        return parts.sumOf { (if (it.bold) f.boldMetrics else f.regularMetrics).stringWidth(it.text) }
     }
 
     /** Width of a badge that fits the widest of [labels]. */
     fun badgeColumn(labels: Collection<String>): Int {
-        val base = font ?: UIUtil.getLabelFont()
-        val chip = getFontMetrics(base.deriveFont(Font.BOLD, base.size2D - 1f))
+        val chip = fonts().chipMetrics
         return (labels.maxOfOrNull { chip.stringWidth(it) } ?: 0) + 2 * JBUI.scale(6)
     }
 }
@@ -239,8 +295,36 @@ internal class PainterTreeRenderer(private val bind: (RowPainter, Any?) -> Unit)
         painter.selectedForeground = UIUtil.getTreeSelectionForeground(hasFocus)
         painter.normalForeground = UIUtil.getTreeForeground()
         painter.secondaryOnNextLine = false
+        painter.secondaryFirst = false
+        painter.fitWidth = availableWidth(tree, value)
         bind(painter, (value as? javax.swing.tree.DefaultMutableTreeNode)?.userObject)
         return painter
+    }
+
+    /** The width the viewport leaves for a row at the depth of [value]; 0 when the tree is not in a viewport yet. */
+    private fun availableWidth(tree: JTree, value: Any?): Int {
+        val viewport = tree.parent as? javax.swing.JViewport ?: return 0
+        val width = viewport.extentSize.width
+        if (width <= 0) return 0
+        val ui = tree.ui as? javax.swing.plaf.basic.BasicTreeUI
+        val indent = (ui?.leftChildIndent ?: 0) + (ui?.rightChildIndent ?: 0)
+        val level = (value as? javax.swing.tree.DefaultMutableTreeNode)?.level ?: 1
+        val depth = level - (if (tree.isRootVisible) 0 else 1) + (if (tree.showsRootHandles) 1 else 0)
+        return (width - tree.insets.left - depth * indent - JBUI.scale(4)).coerceAtLeast(JBUI.scale(80))
+    }
+
+    /** Sets this renderer on [tree] and lays the rows out again whenever the viewport changes width. */
+    fun install(tree: JTree) {
+        tree.cellRenderer = this
+        var last = -1
+        tree.addHierarchyBoundsListener(object : java.awt.event.HierarchyBoundsAdapter() {
+            override fun ancestorResized(e: java.awt.event.HierarchyEvent) {
+                val width = (tree.parent as? javax.swing.JViewport)?.extentSize?.width ?: return
+                if (width == last) return
+                last = width
+                com.intellij.util.ui.tree.TreeUtil.invalidateCacheAndRepaint(tree.ui)
+            }
+        })
     }
 }
 

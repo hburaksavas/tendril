@@ -96,29 +96,40 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
         tabs.addIconTab("Messages", AllIcons.Toolwindows.ToolWindowMessages, "Messages", panes.getValue(RecordingKind.MESSAGE))
         tabs.addIconTab("Mocks", AllIcons.FileTypes.Json, "Mocks: responses the recorder gives instead of a Feign call or a controller", dev.tendril.mocks.MocksPane(project, this))
 
+        // setting the recorder up is done once, so it waits behind a menu (and in the empty lists)
+        val setup = DefaultActionGroup("Set Up the Recorder", true).apply {
+            templatePresentation.icon = AllIcons.Actions.More
+            add(object : AnAction(
+                "Add Recorder to Maven Run Configuration",
+                "Attach the recorder to a spring-boot:run configuration", AllIcons.General.Add,
+            ), DumbAware {
+                override fun actionPerformed(e: AnActionEvent) = addToMavenRun()
+            })
+            add(object : AnAction("Copy Agent Argument", "Copy the -javaagent argument for any other run configuration", AllIcons.Actions.Copy),
+                DumbAware {
+                override fun actionPerformed(e: AnActionEvent) = copyArgument()
+            })
+            add(object : AnAction("Recorder Settings…", "Port, token and how many recordings are kept", AllIcons.General.Settings), DumbAware {
+                override fun actionPerformed(e: AnActionEvent) = com.intellij.openapi.options.ShowSettingsUtil.getInstance()
+                    .showSettingsDialog(project, dev.tendril.settings.TendrilConfigurable::class.java)
+            })
+        }
         val top = JPanel(BorderLayout()).apply {
             border = dev.tendril.ui.Chrome.topRow()
             add(
                 toolbarOf(
                     "TendrilRecordings", this@RecordingsPanel,
-                    object : AnAction(
-                        "Add Recorder to Maven Run Configuration",
-                        "Attach the recorder to a spring-boot:run configuration", AllIcons.General.Add,
-                    ), DumbAware {
-                        override fun actionPerformed(e: AnActionEvent) = addToMavenRun()
-                    },
-                    object : AnAction("Copy Agent Argument", "Copy the -javaagent argument for any other run configuration", AllIcons.Actions.Copy),
-                        DumbAware {
-                        override fun actionPerformed(e: AnActionEvent) = copyArgument()
-                    },
                     object : AnAction("Clear all recordings…", "Remove all recordings", TendrilIcons.ClearRecordings), DumbAware {
                         override fun actionPerformed(e: AnActionEvent) = confirmClear()
                     },
                 ),
                 BorderLayout.WEST,
             )
-            add(status.apply { border = JBUI.Borders.empty(0, 8) }, BorderLayout.EAST)
-            add(keepSpinner(), BorderLayout.CENTER)
+            add(JPanel(BorderLayout()).apply {
+                isOpaque = false
+                add(status.apply { border = JBUI.Borders.empty(0, 8) }, BorderLayout.CENTER)
+                add(toolbarOf("TendrilRecordingsSetup", this@RecordingsPanel, setup), BorderLayout.EAST)
+            }, BorderLayout.EAST)
         }
         add(top, BorderLayout.NORTH)
         add(tabs.component, BorderLayout.CENTER)
@@ -145,34 +156,21 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
         tabs.select(pane)
     }
 
-    /** "Keep [10] per tab": how many recordings of each kind are held; a typed number replaces the default. */
-    private fun keepSpinner(): JPanel {
-        val spinner = JSpinner(SpinnerNumberModel(store.max, 1, RecordingStore.LIMIT, 1))
-        spinner.toolTipText = "How many recordings of each kind are kept"
-        spinner.addChangeListener { store.max = (spinner.value as Number).toInt() }
-        return JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply {
-            isOpaque = false
-            border = JBUI.Borders.emptyLeft(8)
-            add(JBLabel("Keep last").apply { foreground = JBColor.GRAY })
-            add(spinner.apply { preferredSize = java.awt.Dimension(JBUI.scale(90), preferredSize.height) })
-        }
-    }
-
     private fun update() {
         panes.forEach { (kind, pane) ->
             pane.show(store.snapshot(kind))
             tabs.setTooltip(kind.ordinal, "${TITLES.getValue(kind)}: ${store.snapshot(kind).size}")
         }
+        // a dot and a word; the port and what to do are in the tooltip
         status.clear()
         val port = RecorderServer.getInstance().port
-        if (port == 0) {
-            status.append("Not listening", SimpleTextAttributes.ERROR_ATTRIBUTES)
-        } else if (RecorderAgent.isConnected(project)) {
-            status.append("Application connected", SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, JBColor(0x2E7D32, 0x6AAB73)))
-            status.append("   port $port", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-        } else {
-            status.append("Waiting for the application", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-            status.append("   port $port", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+        val connected = port != 0 && RecorderAgent.isConnected(project)
+        status.icon = dev.tendril.ui.Dot(if (port == 0) Palette.FAILED else if (connected) Palette.OK else Palette.MUTED)
+        status.append(if (port == 0) "Not listening" else if (connected) "Connected" else "Waiting", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+        status.toolTipText = when {
+            port == 0 -> "The IDE could not open the recorder port; see the recorder settings"
+            connected -> "The application is connected to the recorder on port $port"
+            else -> "Waiting for an application started with the recorder (port $port)"
         }
     }
 
@@ -212,8 +210,8 @@ internal class RecordingPane(
     },
     private val onSetup: () -> Unit = {},
 ) : JPanel(BorderLayout()) {
-    private val model = DefaultListModel<Recording>()
-    private val list = object : JBList<Recording>(model) {
+    private val model: javax.swing.ListModel<Recording> get() = list.model
+    private val list = object : JBList<Recording>(DefaultListModel<Recording>()) {
         override fun getScrollableTracksViewportWidth() = true
 
         /** Clicking below the last row would otherwise select the last recording. */
@@ -252,6 +250,7 @@ internal class RecordingPane(
         toolTipText = "Show HTTP 4xx and 5xx responses and failed requests"
     }
     private val renderer = PainterListRenderer<Recording>(rightAligned = true, bind = ::bindRow)
+    private val httpRenderer = HttpRecordingRenderer().apply { originFirst = kind == RecordingKind.OUTGOING }
     private val summary = SimpleColoredComponent().apply {
         val labelFont = com.intellij.util.ui.UIUtil.getLabelFont()
         font = labelFont.deriveFont(labelFont.size2D + 2f)
@@ -267,21 +266,25 @@ internal class RecordingPane(
     private val timeline = WaterfallPanel()
     private val replayButton = ActionLink(if (kind == RecordingKind.MESSAGE) "Republish" else if (kind == RecordingKind.OUTGOING) "Send again" else "Replay request").apply { icon = AllIcons.Actions.Execute }
     private val openButton = ActionLink("Open as .http").apply { icon = AllIcons.Actions.EditSource }
-    private val sourceButton = ActionLink("Go to Controller").apply { isVisible = false }
+    private val sourceButton = ActionLink("Go to Controller").apply { icon = AllIcons.Nodes.Class }
     private val testButton = ActionLink("Generate Test").apply {
         icon = AllIcons.RunConfigurations.Junit
         toolTipText = "A MockMvc test that sends this request and expects this response; the Feign calls it made become stubs"
-        isVisible = kind == RecordingKind.INCOMING
     }
     private val mockButton = ActionLink("Mock This Response").apply {
         icon = AllIcons.FileTypes.Json
         toolTipText = "Create a mock that answers like this, instead of the ${if (kind == RecordingKind.OUTGOING) "service" else "controller"}"
     }
     private val hint = JBLabel(" ")
+    private lateinit var actions: dev.tendril.ui.OverflowRow
+    private var requestSections: dev.tendril.ui.Sections.Stacked? = null
+    private lateinit var responseSections: dev.tendril.ui.Sections.Stacked
+    private val notices = JPanel(BorderLayout(JBUI.scale(8), 0))
 
     init {
         list.font = list.font.deriveFont(java.awt.Font.PLAIN)
-        list.cellRenderer = if (kind == RecordingKind.MESSAGE) renderer else HttpRecordingRenderer()
+        list.cellRenderer = if (kind == RecordingKind.MESSAGE) renderer else httpRenderer
+        updateRowHeight()
         updateEmptyText()
         errorsOnly.addItemListener { refreshList() }
         pathSearch.addDocumentListener(object : DocumentAdapter() {
@@ -292,12 +295,17 @@ internal class RecordingPane(
         val sections = "tendril.recordings.sections"
         if (kind == RecordingKind.MESSAGE) {
             details.add("Routing", request)
-            details.add("Message", dev.tendril.ui.Sections.stacked("$sections.message", "Headers", responseHeaders, "Payload", response))
+            responseSections = dev.tendril.ui.Sections.stacked("$sections.message", "Headers", responseHeaders, "Payload", response)
+            details.add("Message", responseSections)
         } else {
-            details.add("Request", dev.tendril.ui.Sections.stacked("$sections.request", "Headers", requestHeaders, "Body", request))
-            details.add("Response", dev.tendril.ui.Sections.stacked("$sections.response", "Headers", responseHeaders, "Body", response))
+            requestSections = dev.tendril.ui.Sections.stacked("$sections.request", "Headers", requestHeaders, "Body", request)
+            responseSections = dev.tendril.ui.Sections.stacked("$sections.response", "Headers", responseHeaders, "Body", response)
+            details.add("Request", requestSections!!)
+            details.add("Response", responseSections)
         }
+        // only there once something was replayed
         details.add("Replay result", replay)
+        details.setHidden(replay, true)
         // where the time of a served request went: the calls made while serving it, on one axis
         if (kind == RecordingKind.INCOMING) {
             details.add("Timeline", ScrollPaneFactory.createScrollPane(timeline, true))
@@ -308,54 +316,13 @@ internal class RecordingPane(
         openButton.addActionListener { openSelected() }
         sourceButton.addActionListener { navigateToController(parent) }
         mockButton.addActionListener { list.selectedValue?.let { dev.tendril.mocks.MockResponseAction.fromRecording(project, it) } }
-        mockButton.isVisible = kind != RecordingKind.MESSAGE
         testButton.addActionListener { generateTest(parent) }
-        openButton.isVisible = kind != RecordingKind.MESSAGE
-        val extras = listOf(mockButton, testButton).filter { it.isVisible }
-        val more = ActionLink("More actions").apply {
-            addActionListener {
-                val menu = javax.swing.JPopupMenu()
-                extras.forEach { link ->
-                    menu.add(javax.swing.JMenuItem(link.text, link.icon).apply {
-                        isEnabled = link.isEnabled
-                        addActionListener { link.doClick() }
-                    })
-                }
-                menu.show(this, 0, height)
-            }
-        }
-        val actions = object : JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)) {
-            override fun doLayout() {
-                val links = listOf(replayButton, openButton, sourceButton).filter { it.isVisible } + extras
-                val natural = links.sumOf { it.preferredSize.width } + (links.size + 1) * (layout as FlowLayout).hgap
-                val collapse = extras.isNotEmpty() && width < natural
-                extras.forEach { it.isVisible = !collapse }
-                more.isVisible = collapse
-                super.doLayout()
-            }
-
-            override fun getPreferredSize(): java.awt.Dimension {
-                val size = super.getPreferredSize()
-                if (width <= 0) return size
-                val flow = layout as FlowLayout
-                var used = flow.hgap
-                var lines = 1
-                components.filter { it.isVisible }.forEach {
-                    val next = it.preferredSize.width + flow.hgap
-                    if (used > flow.hgap && used + next > width) { lines++; used = flow.hgap }
-                    used += next
-                }
-                return java.awt.Dimension(size.width, insets.top + insets.bottom +
-                    lines * replayButton.preferredSize.height)
-            }
-        }.apply {
-            isOpaque = false
-            add(replayButton)
-            add(openButton)
-            add(sourceButton)
-            extras.forEach(::add)
-            add(more.apply { isVisible = false })
-        }
+        val actions = dev.tendril.ui.OverflowRow(listOf(replayButton, openButton, sourceButton, mockButton, testButton))
+        actions.setShown(openButton, kind != RecordingKind.MESSAGE)
+        actions.setShown(mockButton, kind != RecordingKind.MESSAGE)
+        actions.setShown(testButton, kind == RecordingKind.INCOMING)
+        actions.setShown(sourceButton, false)
+        this.actions = actions
         val titles = JPanel(BorderLayout()).apply {
             isOpaque = false
             add(summary, BorderLayout.NORTH)
@@ -375,11 +342,15 @@ internal class RecordingPane(
         val splitter = OnePixelSplitter(false, "tendril.recordings.$kind", 0.42f)
         splitter.firstComponent = JPanel(BorderLayout()).apply {
             if (kind != RecordingKind.MESSAGE) {
+                // one row for the filters; the route filter and new recordings get a second row only while they apply
                 add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                     border = JBUI.Borders.empty(4, 8)
-                    add(pathSearch, BorderLayout.NORTH)
                     add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                        add(errorsOnly, BorderLayout.WEST)
+                        add(pathSearch, BorderLayout.CENTER)
+                        add(errorsOnly, BorderLayout.EAST)
+                    }, BorderLayout.NORTH)
+                    add(notices.apply {
+                        isVisible = false
                         add(clearRoute, BorderLayout.CENTER)
                         add(newRecordings, BorderLayout.EAST)
                     }, BorderLayout.SOUTH)
@@ -402,8 +373,10 @@ internal class RecordingPane(
         if (recordings.size == shown.size && recordings.indices.all { recordings[it] === shown[it] }) return
         val selected = list.selectedValue
         if (kind != RecordingKind.MESSAGE && selected != null && selected in recordings) {
-            pendingRecordings.retainAll(recordings.toSet())
-            pendingRecordings.addAll(recordings.filterNot { it in shown })
+            val now = recordings.toHashSet()
+            val before = shown.toHashSet()
+            pendingRecordings.retainAll(now)
+            pendingRecordings.addAll(recordings.filterNot { it in before })
         } else {
             pendingRecordings.clear()
         }
@@ -422,6 +395,7 @@ internal class RecordingPane(
         route = endpoint
         clearRoute.text = endpoint?.let { "Clear route filter (${it.httpMethod} ${it.path})" }.orEmpty()
         clearRoute.isVisible = endpoint != null
+        notices.isVisible = clearRoute.isVisible || newRecordings.isVisible
         refreshList()
     }
 
@@ -437,23 +411,34 @@ internal class RecordingPane(
         if (kind == RecordingKind.MESSAGE) {
             renderer.painter.font = list.font
             renderer.painter.badgeWidth = renderer.painter.badgeColumn(recordings.map { it.transport.orEmpty().uppercase() })
+        } else {
+            val metrics = list.getFontMetrics(list.font)
+            httpRenderer.originColumn = recordings.maxOfOrNull { metrics.stringWidth(HttpRecordingRenderer.originOf(it)) }
+                ?.coerceIn(JBUI.scale(40), JBUI.scale(220)) ?: JBUI.scale(40)
         }
         rebuilding = true
         try {
-            model.clear()
-            recordings.forEach { model.addElement(it) }
+            updateRowHeight() // the font may have changed with the IDE's zoom or theme
+            // one new model instead of one event per row: with a selection, every added row made the list measure them all
+            list.model = DefaultListModel<Recording>().apply { addAll(recordings) }
             list.setSelectedValue(selected, true)
-            if (list.selectedIndex < 0 && model.size() > 0) list.selectedIndex = 0
+            if (list.selectedIndex < 0 && model.size > 0) list.selectedIndex = 0
         } finally {
             rebuilding = false
         }
         select()
     }
 
+    /** Every row has the same height, so the list never has to ask the renderer for each row's size. */
+    private fun updateRowHeight() {
+        list.fixedCellHeight = if (kind == RecordingKind.MESSAGE) JBUI.scale(28) else httpRenderer.rowHeight(list.font)
+    }
+
     private fun updateNewRecordings() {
-        val count = (0 until model.size()).count { model.getElementAt(it) in pendingRecordings }
+        val count = (0 until model.size).count { model.getElementAt(it) in pendingRecordings }
         newRecordings.text = if (count == 1) "1 new recording" else "$count new recordings"
         newRecordings.isVisible = count > 0
+        notices.isVisible = clearRoute.isVisible || newRecordings.isVisible
     }
 
     private fun bindRow(p: RowPainter, r: Recording) {
@@ -500,7 +485,7 @@ internal class RecordingPane(
         shownRecording = r
         replayButton.isEnabled = r != null && r !in replaying && canReplay(r)
         openButton.isEnabled = r != null
-        sourceButton.isVisible = kind == RecordingKind.INCOMING && r?.let { it.handler != null || it.pattern != null } == true
+        actions.setShown(sourceButton, kind == RecordingKind.INCOMING && r?.let { it.handler != null || it.pattern != null } == true)
         mockButton.isEnabled = r != null && r.mock == null && dev.tendril.mocks.MockFactory.fromRecording(r) != null
         testButton.isEnabled = r != null && r.status != null
         hint.text = if (r != null && !canReplay(r)) cannotReplay(r) else " "
@@ -542,6 +527,11 @@ internal class RecordingPane(
         Editors.show(response, body, Editors.typeOf(body))
         Editors.show(responseHeaders, r?.let { RecordingText.responseHeaders(it) }.orEmpty(), PlainTextFileType.INSTANCE)
         Editors.show(replay, if (r in replaying) "Sending…" else replayResults[r].orEmpty(), PlainTextFileType.INSTANCE)
+        details.setHidden(replay, r == null || (r !in replaying && r !in replayResults))
+        requestSections?.setHeadersShown(r == null || r.headers.isNotEmpty())
+        responseSections.setHeadersShown(
+            r == null || (if (kind == RecordingKind.MESSAGE) r.headers.isNotEmpty() else r.responseHeaders.isNotEmpty()),
+        )
         if (kind == RecordingKind.INCOMING) {
             timeline.show(r?.let { Waterfall.build(it, RecordingStore.getInstance(project).snapshot(RecordingKind.OUTGOING)) }.orEmpty())
             val queries = r?.sql.orEmpty()
@@ -600,6 +590,7 @@ internal class RecordingPane(
         val r = list.selectedValue ?: return
         if (kind != RecordingKind.MESSAGE && !confirmTarget(r)) return
         if (!replaying.add(r)) return
+        details.setHidden(replay, false)
         details.select(replay)
         Editors.show(replay, "Sending…", PlainTextFileType.INSTANCE)
         replayButton.isEnabled = false

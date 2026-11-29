@@ -61,27 +61,33 @@ internal class MocksPane(private val project: Project, parent: Disposable) : JPa
         })
         allOn.addItemListener { if (allOn.isSelected != store.enabled) store.enabled = allOn.isSelected }
 
+        // Open and Delete are the double click, Enter and Delete keys, and the context menu
+        val open = object : AnAction("Open", "Open the mock file", AllIcons.Actions.EditSource), DumbAware {
+            override fun actionPerformed(e: AnActionEvent) {
+                selected()?.let(store::open)
+            }
+        }
+        val delete = object : AnAction("Delete…", "Delete the mock file", AllIcons.General.Remove), DumbAware {
+            override fun actionPerformed(e: AnActionEvent) = deleteSelected()
+        }
+        com.intellij.ui.PopupHandler.installPopupMenu(list, com.intellij.openapi.actionSystem.DefaultActionGroup(open, delete), "TendrilMocksPopup")
+        val more = com.intellij.openapi.actionSystem.DefaultActionGroup("More", true).apply {
+            templatePresentation.icon = AllIcons.Actions.More
+            add(object : AnAction("Show Folder", "Select .tendril/mocks in the Project view", AllIcons.Nodes.Folder), DumbAware {
+                override fun actionPerformed(e: AnActionEvent) {
+                    val dir = store.directory() ?: return
+                    val vf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(dir)
+                    if (vf == null) Messages.showInfoMessage(project, "There are no mocks yet: the folder is created with the first one.", "Mocks")
+                    else ProjectView.getInstance(project).select(null, vf, true)
+                }
+            })
+        }
+
         val top = JPanel(BorderLayout()).apply {
             border = dev.tendril.ui.Chrome.topRow()
             add(
                 toolbarOf(
                     "TendrilMocks", this@MocksPane,
-                    object : AnAction("Open", "Open the mock file", AllIcons.Actions.EditSource), DumbAware {
-                        override fun actionPerformed(e: AnActionEvent) {
-                            selected()?.let(store::open)
-                        }
-                    },
-                    object : AnAction("Delete", "Delete the mock file", AllIcons.General.Remove), DumbAware {
-                        override fun actionPerformed(e: AnActionEvent) = deleteSelected()
-                    },
-                    object : AnAction("Show Folder", "Select .tendril/mocks in the Project view", AllIcons.Nodes.Folder), DumbAware {
-                        override fun actionPerformed(e: AnActionEvent) {
-                            val dir = store.directory() ?: return
-                            val vf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(dir)
-                            if (vf == null) Messages.showInfoMessage(project, "There are no mocks yet: the folder is created with the first one.", "Mocks")
-                            else ProjectView.getInstance(project).select(null, vf, true)
-                        }
-                    },
                     object : AnAction("Reload", "Read the mock files again and send them to the application", AllIcons.Actions.Refresh), DumbAware {
                         override fun actionPerformed(e: AnActionEvent) = store.reload()
                     },
@@ -93,6 +99,7 @@ internal class MocksPane(private val project: Project, parent: Disposable) : JPa
                 add(allOn)
                 add(status)
             }, BorderLayout.CENTER)
+            add(toolbarOf("TendrilMocksMore", this@MocksPane, more), BorderLayout.EAST)
         }
         add(top, BorderLayout.NORTH)
         add(ScrollPaneFactory.createScrollPane(list, true).apply { border = JBUI.Borders.empty() }, BorderLayout.CENTER)

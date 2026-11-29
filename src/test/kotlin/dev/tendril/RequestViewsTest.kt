@@ -105,11 +105,19 @@ class RequestViewsTest : BasePlatformTestCase() {
         requests[2].second(status("UP"))
         requests[1].second(Result.failure(IllegalStateException("late failure")))
         val row = (tree.getPathForRow(0).lastPathComponent as DefaultMutableTreeNode).userObject as ActuatorNode
-        assertEquals("application: UP", row.label)
+        assertEquals("application", row.label)
+        assertEquals("UP", row.badge)
     }
 
-    fun `test recording row moves metadata down when narrow and keeps route suffix`() {
-        val r = recording("inventory/" + "long-segment/".repeat(5) + "sku-9")
+    fun `test recording row stays on one line, drops columns when narrow and keeps route suffix`() {
+        val r = Recording.fromJson(JsonObject().apply {
+            addProperty("kind", "http_in")
+            addProperty("url", "http://localhost/inventory/" + "long-segment/".repeat(5) + "sku-9")
+            addProperty("method", "GET")
+            addProperty("status", 200)
+            addProperty("durationMs", 51)
+            addProperty("handler", "StockController.stock")
+        })!!
         val list = JList(arrayOf(r))
         val renderer = HttpRecordingRenderer()
         fun layout(width: Int): List<JLabel> {
@@ -117,13 +125,18 @@ class RequestViewsTest : BasePlatformTestCase() {
             renderer.getListCellRendererComponent(list, r, 0, false, false)
             renderer.setSize(width, renderer.preferredSize.height)
             renderer.doLayout()
-            return renderer.components.filterIsInstance<JLabel>()
+            return renderer.components.filterIsInstance<JLabel>().filter { it.isVisible }
         }
-        val narrow = layout(240)
+        val narrow = layout(300)
+        val narrowHeight = renderer.preferredSize.height
         assertTrue(narrow.any { "…" in it.text && it.text.endsWith("sku-9") })
-        assertTrue(narrow.first { " ms" in it.text }.y > narrow.first { it.text == "200" }.y)
+        assertTrue(narrow.any { it.text == "200" })
+        assertFalse(narrow.any { it.text.startsWith("StockController") })
+        assertTrue(narrow.all { it.y >= 0 && it.y + it.height <= renderer.height })
         val wide = layout(1400)
-        assertEquals(wide.first { it.text == "200" }.y, wide.first { " ms" in it.text }.y)
+        assertEquals(narrowHeight, renderer.preferredSize.height)
+        assertTrue(wide.any { it.text == "StockController.stock" })
+        assertTrue(wide.any { it.text == "51 ms" })
         assertTrue(wide.any { it.text.startsWith("/inventory/") && "…" !in it.text })
     }
 }

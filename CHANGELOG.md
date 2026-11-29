@@ -4,6 +4,28 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### Performance
+- Recordings no longer freeze when many recordings are kept: with 500 in a tab, losing the selected recording to a newer one took about 360 ms on the UI thread and now takes about 1 ms, and new recordings no longer make the list measure every row
+
+### Narrow windows
+- Recordings rows stay on one line. When the list is narrow the handler (or, for outgoing calls, the time) drops out first, the route is shortened in the middle, and the columns still line up; what was dropped is in the row's tooltip
+- The actions of the selected recording stay on one line: the ones that do not fit go into a More menu
+- Endpoints, Outgoing and API Docs rows fit the window instead of scrolling sideways: the method name or summary is shortened or dropped first, then the path. A Feign client without an address keeps its "Set address" link
+- API Docs has a single top row (reload, document, filter, and the address actions in a menu). In a narrow window the operations and the details sit one above the other; Send request and Go to source are links in the details
+
+### Less on screen
+- Counts are gone from group rows and status lines. A status line shows only when something needs doing (a Feign client without an address, an old copy of an API document) or while a filter hides rows ("3 of 10 endpoints"); the totals and the base address are in the tab tooltips
+- Recordings: setting up the recorder (Maven run configuration, agent argument) moved to a menu at the right of the toolbar and stays in the empty lists. "Keep last" moved to Settings | Tendril | Recorder. The connection state is a coloured dot and a word, with the port in its tooltip
+- Recordings: the path filter and "Errors only" share one row; the route filter and "new recordings" get a row only while they apply
+- Recordings: the "Replay result" tab appears once something is replayed. A request or response without headers shows only its body
+- Actuator: the Beans and Mappings tabs are gone (the project's beans and endpoints have their own windows), Refresh is no longer in the window title as well, and a single application context no longer adds a level to the Conditions tree
+- Outgoing: "Write http-client.env.json" moved to a menu, the profile list has no label. Mocks: Open and Delete moved to the context menu (and the double click, Enter and Delete keys), Show Folder to a menu. Batch Jobs: no Go to Declaration button (double click or Enter)
+
+### One look across the windows
+- Actuator rows are drawn like the other windows: a health status and a logger's level sit in a coloured chip, details in a column of their own that is shortened in a narrow window. A logger's detail only says the level it was set to, when it was set
+- Batch Jobs has the same top row as the other windows, with a filter by job, step or component; its rows are shortened in a narrow window like the others
+- Every window's top row has the same height and padding
+
 ## [0.13.3]
 
 ### HTTP client

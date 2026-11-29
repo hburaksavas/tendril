@@ -34,6 +34,10 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
 
     private val settings get() = TendrilSettings.getInstance(project)
     private val recorder get() = RecorderSettings.getInstance()
+    private val recordings get() = dev.tendril.recordings.RecordingStore.getInstance(project)
+    private val keep = com.intellij.ui.JBIntSpinner(
+        dev.tendril.recordings.RecordingStore.DEFAULT_MAX, 1, dev.tendril.recordings.RecordingStore.LIMIT,
+    )
 
     // Working copies: nothing reaches the settings until Apply.
     internal val ignoredKeys = CollectionListModel<String>()
@@ -100,6 +104,10 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
                 row("Port:") {
                     cell(port)
                     comment("Where the IDE listens for the recorder in the application. A new port applies after the IDE restarts.")
+                }
+                row("Keep recordings:") {
+                    cell(keep)
+                    comment("How many recordings of each kind (incoming, outgoing, messages) the Recordings window holds.")
                 }
                 row {
                     button("Regenerate Token") { token = UUID.randomUUID().toString().replace("-", "") }
@@ -202,6 +210,7 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
             linkedProjects.items != s.linkedProjects ||
             addressMap() != s.serviceUrls ||
             port.number != recorder.port ||
+            keep.number != recordings.max ||
             token != recorder.token
     }
 
@@ -213,6 +222,7 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
         s.serviceUrls = addressMap().toMutableMap()
         settings.changed()
         recorder.port = port.number
+        recordings.max = keep.number
         if (token != recorder.token) recorder.replaceToken(token)
         RecorderServer.getInstance() // the server keeps the port it started with until the IDE restarts
         DaemonCodeAnalyzer.getInstance(project).restart("Tendril settings")
@@ -225,6 +235,7 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
         linkedProjects.replaceAll(s.linkedProjects.toList())
         addresses.items = s.serviceUrls.entries.sortedBy { it.key }.map { AddressRow(it.key, it.value) }.toMutableList()
         port.number = recorder.port
+        keep.number = recordings.max
         token = recorder.token
     }
 

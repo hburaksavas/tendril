@@ -11,11 +11,13 @@ object OpenApiHtml {
     private val pretty = GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create()
     private const val MAX_SCHEMA_DEPTH = 5
 
-    fun page(doc: OpenApiDoc, op: ApiOperation): String = buildString {
+    /** [links]: href to text, shown as a row of links under the title. */
+    fun page(doc: OpenApiDoc, op: ApiOperation, links: Map<String, String> = emptyMap()): String = buildString {
         append("<html><body>")
         append("<p><b><font color='${hex(Palette.method(op.method))}'>${op.method}</font></b>&nbsp; <b>${esc(op.path)}</b>")
         if (op.deprecated) append(" &nbsp;<font color='${muted()}'><s>deprecated</s></font>")
         append("</p>")
+        if (links.isNotEmpty()) append("<p>${links.entries.joinToString(" &nbsp;&nbsp; ") { "<a href='${it.key}'>${esc(it.value)}</a>" }}</p>")
         op.summary?.takeIf { it.isNotBlank() }?.let { append("<p>${esc(it)}</p>") }
         op.description?.takeIf { it.isNotBlank() && it != op.summary }?.let { append("<p><font color='${muted()}'>${multiline(it)}</font></p>") }
         val meta = listOfNotNull(op.operationId?.let { "operationId <code>${esc(it)}</code>" }, op.tags.takeIf { it.isNotEmpty() }?.let { "tags ${esc(it.joinToString(", "))}" })
