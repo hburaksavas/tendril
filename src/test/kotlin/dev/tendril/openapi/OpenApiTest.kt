@@ -96,7 +96,7 @@ class OpenApiTest : SpringTestCase() {
 
     fun `test page renders the parts`() {
         val html = OpenApiHtml.page(doc, doc.operations[1])
-        assertTrue(html.contains("Request body") && html.contains("dryRun") && html.contains("201") && html.contains("&quot;sku&quot;") || html.contains("\"sku\""))
+        assertTrue(html.contains("REQUEST BODY") && html.contains("dryRun") && html.contains("201") && html.contains("&quot;sku&quot;") || html.contains("\"sku\""))
     }
 
     fun `test http request uses the server and placeholders`() {

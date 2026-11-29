@@ -94,8 +94,39 @@ internal class OpenApiPanel(
     private val detail = JEditorPane().apply {
         editorKit = HTMLEditorKitBuilder().withWordWrapViewFactory().build()
         isEditable = false
-        border = JBUI.Borders.empty(6, 10)
-        background = UIUtil.getPanelBackground()
+        border = JBUI.Borders.empty(0, 12, 10, 12)
+        background = UIUtil.getListBackground()
+    }
+    // the operation's title, what it is and what can be done with it, as in a recording's details
+    private val title = com.intellij.ui.SimpleColoredComponent().apply {
+        val labelFont = UIUtil.getLabelFont()
+        font = labelFont.deriveFont(labelFont.size2D + 2f)
+        ipad = JBUI.emptyInsets()
+        isOpaque = false
+    }
+    private val facts = com.intellij.ui.SimpleColoredComponent().apply { ipad = JBUI.emptyInsets(); isOpaque = false }
+    private val sendButton = com.intellij.ui.components.ActionLink("Send Request") { selected()?.let(::send) }.apply {
+        icon = AllIcons.Actions.Execute
+        toolTipText = "Open the request in a .http editor tab"
+    }
+    private val sourceButton = com.intellij.ui.components.ActionLink("Go to Source") { selected()?.let(::goToSource) }.apply {
+        icon = AllIcons.Actions.EditSource
+        toolTipText = "The controller method or the Feign call of this operation"
+    }
+    private val generateButton = com.intellij.ui.components.ActionLink("Generate Feign Client") { selected()?.let { generateClient(listOf(it)) } }.apply {
+        icon = AllIcons.Nodes.Interface
+        toolTipText = "Write a Feign method for this operation, with its request and response classes"
+    }
+    private val actions = dev.tendril.ui.OverflowRow(listOf(sendButton, sourceButton, generateButton))
+    private val detailHeader = JPanel(BorderLayout()).apply {
+        isOpaque = false
+        border = JBUI.Borders.empty(10, 12, 8, 12)
+        add(JPanel(BorderLayout()).apply {
+            isOpaque = false
+            add(title, BorderLayout.NORTH)
+            add(facts.apply { border = JBUI.Borders.emptyTop(2) }, BorderLayout.CENTER)
+        }, BorderLayout.NORTH)
+        add(actions.apply { border = JBUI.Borders.emptyTop(6) }, BorderLayout.CENTER)
     }
     private val status = JBLabel().apply {
         foreground = JBColor.GRAY
@@ -103,7 +134,11 @@ internal class OpenApiPanel(
         border = dev.tendril.ui.Chrome.statusLine()
         isVisible = false
     }
-    private val detailScroll = ScrollPaneFactory.createScrollPane(detail, true)
+    private val detailScroll = JPanel(BorderLayout()).apply {
+        background = UIUtil.getListBackground()
+        add(detailHeader, BorderLayout.NORTH)
+        add(ScrollPaneFactory.createScrollPane(detail, true), BorderLayout.CENTER)
+    }
     /** Tags the user closed, by name; kept across rebuilds of the list. */
     private val collapsedTags = mutableSetOf<String>()
     private var rebuilding = false
@@ -176,17 +211,6 @@ internal class OpenApiPanel(
                 add(search)
             }, BorderLayout.CENTER)
             add(toolbarOf("TendrilApiDocsAddresses", this@OpenApiPanel, addresses), BorderLayout.EAST)
-        }
-
-        // Send and Go to Source live in the page itself, as links under the operation's title
-        detail.addHyperlinkListener { e ->
-            if (e.eventType != javax.swing.event.HyperlinkEvent.EventType.ACTIVATED) return@addHyperlinkListener
-            val op = selected() ?: return@addHyperlinkListener
-            when (e.description) {
-                SEND_LINK -> send(op)
-                SOURCE_LINK -> goToSource(op)
-                GENERATE_LINK -> generateClient(listOf(op))
-            }
         }
 
         // a tag the user closes stays closed when the list is built again (a new filter, a reload)
@@ -403,14 +427,28 @@ internal class OpenApiPanel(
         val op = selected()
         val doc = loaded?.doc
         if (op == null || doc == null) return showEmpty("Select an operation")
-        detail.text = OpenApiHtml.page(
-            doc, op, links = mapOf(SEND_LINK to "Send request", SOURCE_LINK to "Go to source", GENERATE_LINK to "Generate Feign client"),
-        )
+        title.clear()
+        title.append("${op.method}  ", SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, Palette.method(op.method)))
+        title.append(op.path, SimpleTextAttributes(if (op.deprecated) SimpleTextAttributes.STYLE_BOLD or SimpleTextAttributes.STYLE_STRIKEOUT else SimpleTextAttributes.STYLE_BOLD, null))
+        if (op.deprecated) title.append("  deprecated", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+        facts.clear()
+        val summary = op.summary?.takeIf { it.isNotBlank() }
+        summary?.let { facts.append(it, SimpleTextAttributes.REGULAR_ATTRIBUTES) }
+        val meta = listOfNotNull(op.tags.takeIf { it.isNotEmpty() }?.joinToString(", "), op.operationId)
+        if (meta.isNotEmpty()) facts.append((if (summary == null) "" else "   ·   ") + meta.joinToString("   ·   "), SimpleTextAttributes.GRAYED_ATTRIBUTES)
+        facts.isVisible = summary != null || meta.isNotEmpty()
+        actions.isVisible = true
+        detail.text = OpenApiHtml.page(doc, op)
         detail.caretPosition = 0
     }
 
     private fun showEmpty(text: String) {
-        detail.text = "<html><body><p><font color='gray'>$text</font></p></body></html>"
+        title.clear()
+        title.append(text, SimpleTextAttributes.GRAYED_ATTRIBUTES)
+        facts.clear()
+        facts.isVisible = false
+        actions.isVisible = false
+        detail.text = "<html><body></body></html>"
     }
 
     private fun send(op: ApiOperation) {
@@ -516,9 +554,6 @@ internal class OpenApiPanel(
 
     private companion object {
         const val SOURCE_KEY = "tendril.apiDocs.source"
-        const val SEND_LINK = "tendril:send"
-        const val SOURCE_LINK = "tendril:source"
-        const val GENERATE_LINK = "tendril:generate"
 
         /** Below this width the list and the details stack. */
         const val NARROW = 640

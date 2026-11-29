@@ -6,50 +6,47 @@ import com.google.gson.JsonObject
 import com.intellij.openapi.util.text.StringUtil
 import dev.tendril.ui.Palette
 
-/** The detail page of an operation, as the small HTML Swing renders. */
+/** The body of an operation's detail page, as the small HTML Swing renders. */
 object OpenApiHtml {
     private val pretty = GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create()
     private const val MAX_SCHEMA_DEPTH = 5
 
-    /** [links]: href to text, shown as a row of links under the title. */
-    fun page(doc: OpenApiDoc, op: ApiOperation, links: Map<String, String> = emptyMap()): String = buildString {
-        append("<html><body>")
-        append("<p><b><font color='${hex(Palette.method(op.method))}'>${op.method}</font></b>&nbsp; <b>${esc(op.path)}</b>")
-        if (op.deprecated) append(" &nbsp;<font color='${muted()}'><s>deprecated</s></font>")
-        append("</p>")
-        if (links.isNotEmpty()) append("<p>${links.entries.joinToString(" &nbsp;&nbsp; ") { "<a href='${it.key}'>${esc(it.value)}</a>" }}</p>")
-        op.summary?.takeIf { it.isNotBlank() }?.let { append("<p>${esc(it)}</p>") }
-        op.description?.takeIf { it.isNotBlank() && it != op.summary }?.let { append("<p><font color='${muted()}'>${multiline(it)}</font></p>") }
-        val meta = listOfNotNull(op.operationId?.let { "operationId <code>${esc(it)}</code>" }, op.tags.takeIf { it.isNotEmpty() }?.let { "tags ${esc(it.joinToString(", "))}" })
-        if (meta.isNotEmpty()) append("<p><font color='${muted()}'>${meta.joinToString(" &nbsp;·&nbsp; ")}</font></p>")
+    /**
+     * The body of an operation's detail page: its description, then one captioned section each for the parameters,
+     * the request body and the responses. The title and the actions are drawn above it by the panel.
+     */
+    fun page(doc: OpenApiDoc, op: ApiOperation): String = buildString {
+        append("<html><head><style>").append(style()).append("</style></head><body>")
+        op.description?.takeIf { it.isNotBlank() && it != op.summary }?.let { append("<p class='lead'>${multiline(it)}</p>") }
 
         if (op.parameters.isNotEmpty()) {
-            heading("Parameters")
-            append("<table cellpadding='2' cellspacing='0'>")
+            caption("Parameters")
+            append("<table class='grid' cellspacing='0' width='100%'>")
+            append("<tr><td class='th'>Name</td><td class='th'>In</td><td class='th'>Type</td><td class='th' width='50%'>Description</td></tr>")
             for (p in op.parameters.sortedBy { LOCATIONS.indexOf(it.location) }) {
-                append("<tr><td valign='top'><code>${esc(p.name)}</code>${if (p.required) "<font color='${required()}'>&nbsp;*</font>" else ""}</td>")
-                append("<td valign='top'><font color='${muted()}'>${p.location}</font></td>")
-                append("<td valign='top'>${esc(typeLabel(doc, p.schema))}</td>")
-                append("<td valign='top'>${p.description?.let(::esc).orEmpty()}</td></tr>")
+                append("<tr><td><code>${esc(p.name)}</code>${star(p.required)}</td>")
+                append("<td class='muted'>${p.location}</td>")
+                append("<td class='type'>${esc(typeLabel(doc, p.schema))}</td>")
+                append("<td>${p.description?.let(::esc).orEmpty()}</td></tr>")
             }
             append("</table>")
         }
 
         op.requestBody?.let { body ->
-            heading("Request body")
-            append("<p><font color='${muted()}'>${esc(body.contentType)}${if (body.required) ", required" else ""}</font>")
-            body.description?.takeIf { it.isNotBlank() }?.let { append("<br>${esc(it)}") }
-            append("</p>")
+            caption("Request body")
+            val facts = listOfNotNull(esc(body.contentType), "required".takeIf { body.required }, typeLabel(doc, body.schema).takeIf { it.isNotEmpty() }?.let(::esc))
+            append("<p class='muted'>${facts.joinToString(" &nbsp;·&nbsp; ")}</p>")
+            body.description?.takeIf { it.isNotBlank() }?.let { append("<p>${esc(it)}</p>") }
             schema(doc, body.schema)
             sample(doc, body.schema)
         }
 
         if (op.responses.isNotEmpty()) {
-            heading("Responses")
+            caption("Responses")
             for (r in op.responses) {
                 val color = r.status.toIntOrNull()?.let { hex(Palette.status(it)) } ?: muted()
-                append("<p><b><font color='$color'>${esc(r.status)}</font></b>&nbsp; ${r.description?.let(::esc).orEmpty()}")
-                if (r.schema != null) append(" &nbsp;<font color='${muted()}'>${esc(typeLabel(doc, r.schema))}</font>")
+                append("<p class='response'><b><font color='$color'>${esc(r.status)}</font></b>&nbsp;&nbsp;${r.description?.let(::esc).orEmpty()}")
+                if (r.schema != null) append("&nbsp;&nbsp;<span class='type'>${esc(typeLabel(doc, r.schema))}</span>")
                 append("</p>")
                 if (r.schema != null && r.status.startsWith("2")) {
                     schema(doc, r.schema)
@@ -60,17 +57,48 @@ object OpenApiHtml {
         append("</body></html>")
     }
 
-    private fun StringBuilder.heading(text: String) = append("<h3>${esc(text)}</h3>")
+    /** The light theme's and the dark theme's colours, worked out each time a page is built. */
+    private fun style(): String {
+        val font = com.intellij.util.ui.UIUtil.getLabelFont()
+        val small = (font.size * 0.85).toInt().coerceAtLeast(9)
+        val band = hex(com.intellij.util.ui.UIUtil.getPanelBackground())
+        val line = hex(com.intellij.ui.JBColor.border())
+        return """
+            body { margin: 0; }
+            p { margin-top: 4px; margin-bottom: 4px; }
+            .lead { color: ${muted()}; margin-bottom: 8px; }
+            .muted { color: ${muted()}; }
+            .type { color: ${muted()}; font-family: monospace; }
+            .req { color: ${required()}; }
+            .cap { background-color: $band; color: ${muted()}; font-size: ${small}pt; font-weight: bold; padding: 3px 6px; margin-top: 10px; margin-bottom: 4px; }
+            table.grid td { padding: 3px 6px 3px 0; vertical-align: top; border-bottom: 1px solid $line; }
+            td.th { color: ${muted()}; font-size: ${small}pt; }
+            .response { margin-top: 8px; }
+            .label { color: ${muted()}; font-size: ${small}pt; margin-top: 6px; margin-bottom: 2px; }
+            pre { background-color: $band; padding: 6px 8px; margin-top: 0; margin-bottom: 4px; }
+        """.trimIndent()
+    }
+
+    private fun StringBuilder.caption(text: String) = append("<div class='cap'>${esc(text.uppercase())}</div>")
+
+    private fun star(required: Boolean) = if (required) "<span class='req'>&nbsp;*</span>" else ""
 
     private fun StringBuilder.sample(doc: OpenApiDoc, schema: JsonElement?) {
         val sample = SchemaSamples.of(doc, schema) ?: return
+        append("<div class='label'>Example</div>")
         append("<pre>${esc(pretty.toJson(sample))}</pre>")
     }
 
-    /** The properties of an object schema as a nested list: `name  type  *  description`. */
+    /** The properties of an object schema as one table, nested properties indented under their parent. */
     private fun StringBuilder.schema(doc: OpenApiDoc, schema: JsonElement?) {
         val s = objectSchema(doc, schema) ?: return
-        properties(doc, s, 0, mutableSetOf(doc.refName(schema) ?: ""))
+        val rows = StringBuilder()
+        rows.properties(doc, s, 0, mutableSetOf(doc.refName(schema) ?: ""))
+        if (rows.isEmpty()) return
+        append("<table class='grid' cellspacing='0' width='100%'>")
+        append("<tr><td class='th'>Field</td><td class='th'>Type</td><td class='th' width='50%'>Description</td></tr>")
+        append(rows)
+        append("</table>")
     }
 
     private fun objectSchema(doc: OpenApiDoc, schema: JsonElement?): JsonObject? {
@@ -91,15 +119,15 @@ object OpenApiHtml {
             o.arr("required").forEach { it.asStringOrNull()?.let(required::add) }
         }
         collect(s)
-        if (props.isEmpty()) return
-        append("<ul>")
         for ((name, prop) in props) {
             val p = doc.resolve(prop)
-            append("<li><code>${esc(name)}</code>${if (name in required) "<font color='${required()}'>&nbsp;*</font>" else ""}")
-            append(" &nbsp;<font color='${muted()}'>${esc(typeLabel(doc, prop))}</font>")
-            p?.str("description")?.takeIf { it.isNotBlank() }?.let { append(" &nbsp;${esc(it)}") }
+            val indent = "&nbsp;".repeat(depth * 4)
+            append("<tr><td>$indent<code>${esc(name)}</code>${star(name in required)}</td>")
+            append("<td class='type'>${esc(typeLabel(doc, prop))}</td><td>")
+            p?.str("description")?.takeIf { it.isNotBlank() }?.let { append(esc(it)) }
             val enum = p?.arr("enum")?.mapNotNull { it.asStringOrNull() }.orEmpty()
-            if (enum.isNotEmpty()) append(" &nbsp;<font color='${muted()}'>${esc(enum.joinToString(" | "))}</font>")
+            if (enum.isNotEmpty()) append(" <span class='muted'>${esc(enum.joinToString(" | "))}</span>")
+            append("</td></tr>")
             val ref = doc.refName(prop) ?: doc.refName((p?.get("items")))
             val nested = objectSchema(doc, prop)
             if (nested != null && depth < MAX_SCHEMA_DEPTH && (ref == null || ref !in seen)) {
@@ -107,9 +135,7 @@ object OpenApiHtml {
                 properties(doc, nested, depth + 1, seen)
                 ref?.let(seen::remove)
             }
-            append("</li>")
         }
-        append("</ul>")
     }
 
     /** `Order`, `array<Order>`, `string(date-time)`, `integer(int64)`, `Order | Refund`. */

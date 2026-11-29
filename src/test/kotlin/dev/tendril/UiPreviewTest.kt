@@ -165,11 +165,20 @@ class UiPreviewTest : SpringTestCase() {
             """
             {"openapi":"3.0.1","info":{"title":"Shop","version":"1.0"},"paths":{
               "/api/brands":{"get":{"tags":["brands"],"summary":"List all brands","responses":{"200":{"description":"OK"}}},
-                             "post":{"tags":["brands"],"summary":"Create a brand","responses":{"201":{"description":"Created"}}}},
+                             "post":{"tags":["brands"],"summary":"Create a brand","operationId":"createBrand",
+                               "description":"Names must be unique; a brand with the same name is refused with 409.",
+                               "parameters":[{"name":"dryRun","in":"query","schema":{"type":"boolean"},"description":"Validate only"},
+                                             {"name":"X-Trace","in":"header","schema":{"type":"string"}}],
+                               "requestBody":{"required":true,"content":{"application/json":{"schema":{"${'$'}ref":"#/components/schemas/Brand"}}}},
+                               "responses":{"201":{"description":"Created","content":{"application/json":{"schema":{"${'$'}ref":"#/components/schemas/Brand"}}}},
+                                            "409":{"description":"A brand with this name exists"}}}},
               "/api/brands/{id}":{"get":{"tags":["brands"],"summary":"Find a brand by its identifier",
                 "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}],"responses":{"200":{"description":"OK"}}}},
               "/api/orders/{orderId}/items/{itemId}":{"get":{"tags":["orders"],"summary":"One item of an order","responses":{"200":{"description":"OK"}}}}
-            }}
+            },"components":{"schemas":{"Brand":{"type":"object","required":["name"],"properties":{
+              "id":{"type":"integer","format":"int64"},"name":{"type":"string","description":"Shown in the shop"},
+              "status":{"type":"string","enum":["ACTIVE","HIDDEN"]},
+              "owner":{"type":"object","properties":{"email":{"type":"string"},"since":{"type":"string","format":"date"}}}}}}}}
             """.trimIndent(),
         )
         docs.show(dev.tendril.openapi.LoadedDoc(
@@ -179,6 +188,8 @@ class UiPreviewTest : SpringTestCase() {
         docs.descendants().filterIsInstance<javax.swing.JTree>().first().setSelectionRow(1)
         UiSnapshot.save(docs, "api-docs", 900, 380)
         UiSnapshot.save(docs, "api-docs-narrow", 340, 600)
+        docs.descendants().filterIsInstance<javax.swing.JTree>().first().setSelectionRow(2)
+        UiSnapshot.save(docs, "api-docs-detail", 1000, 760)
 
         val dialog = dev.tendril.openapi.GenerateFeignClientDialog(
             project, spec,
