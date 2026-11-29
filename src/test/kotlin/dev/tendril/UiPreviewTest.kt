@@ -175,6 +175,15 @@ class UiPreviewTest : SpringTestCase() {
         UiSnapshot.save(docs, "api-docs", 900, 380)
         UiSnapshot.save(docs, "api-docs-narrow", 340, 600)
 
+        val failed = dev.tendril.openapi.OpenApiPanel(project, host) {}.also { com.intellij.openapi.util.Disposer.register(testRootDisposable, it) }
+        failed.show(dev.tendril.openapi.LoadedDoc(
+            dev.tendril.openapi.ApiSource(dev.tendril.openapi.ApiSource.Kind.APPLICATION, "This application", "http://localhost:8080/v3/api-docs", null, null),
+            null,
+            "localhost:8080 did not accept a connection within 5 s. A firewall, VPN or proxy may be in the way. It was sent directly, " +
+                "without a proxy: if this network needs one, set it in Settings | Appearance & Behavior | System Settings | HTTP Proxy",
+        ))
+        UiSnapshot.save(failed, "api-docs-failed-narrow", 340, 400)
+
         UiSnapshot.save(EndpointsPanel(project, host) {}, "endpoints-empty", 820, 200)
 
         val response = HttpResponsePanel(project).also { com.intellij.openapi.util.Disposer.register(testRootDisposable, it) }

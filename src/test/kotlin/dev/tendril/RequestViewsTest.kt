@@ -62,29 +62,67 @@ class RequestViewsTest : BasePlatformTestCase() {
         assertTrue(button.isEnabled)
     }
 
-    fun `test cancelling and confirming clear through the recordings toolbar`() {
+    fun `test each tab clears only its own recordings, after asking`() {
         val pane = RecordingsPanel(project)
         Disposer.register(testRootDisposable, pane)
         val store = RecordingStore.getInstance(project)
-        val first = recording("first")
-        store.add(first)
-        val clear = pane.descendants().filterIsInstance<ActionToolbar>()
-            .flatMap { it.actionGroup.getChildren(null).asSequence() }
-            .first { it.templateText == "Clear all recordings…" }
+        val incoming = recording("first")
+        val outgoing = Recording.fromJson(JsonObject().apply {
+            addProperty("kind", "http_out")
+            addProperty("url", "http://inventory/stock")
+            addProperty("method", "GET")
+            addProperty("status", 200)
+        })!!
+        store.add(incoming)
+        store.add(outgoing)
+        val actions = pane.descendants().filterIsInstance<ActionToolbar>()
+            .flatMap { it.actionGroup.getChildren(null).asSequence() }.toList()
+        assertFalse(actions.any { it.templateText?.startsWith("Clear all") == true })
+        val clear = actions.first { it.templateText == "Clear Incoming Recordings…" }
+        // the other tabs are not shown, so their panes are looked at on their own
+        for ((kind, text) in listOf(RecordingKind.OUTGOING to "Clear Outgoing Recordings…", RecordingKind.MESSAGE to "Clear Message Recordings…")) {
+            val other = RecordingPane(project, kind, testRootDisposable)
+            assertTrue(other.descendants().filterIsInstance<ActionToolbar>()
+                .flatMap { it.actionGroup.getChildren(null).asSequence() }.any { it.templateText == text })
+        }
         var choice = Messages.CANCEL
         TestDialogManager.setTestDialog({ message ->
-            assertTrue(message, "Incoming: 1" in message && "Outgoing: 0" in message && "Messages: 0" in message)
+            assertEquals("1 incoming recording will be removed.", message)
             choice
         }, testRootDisposable)
         try {
             clear.actionPerformed(TestActionEvent.createTestEvent(clear))
-            assertEquals(listOf(first), store.snapshot(RecordingKind.INCOMING))
+            assertEquals(listOf(incoming), store.snapshot(RecordingKind.INCOMING))
             choice = Messages.OK
             clear.actionPerformed(TestActionEvent.createTestEvent(clear))
             assertEmpty(store.snapshot(RecordingKind.INCOMING))
+            assertEquals(listOf(outgoing), store.snapshot(RecordingKind.OUTGOING))
         } finally {
             store.clear()
         }
+    }
+
+    fun `test the Errors Only toggle keeps failed responses`() {
+        val pane = RecordingPane(project, RecordingKind.INCOMING, testRootDisposable)
+        val ok = recording("ok")
+        val failed = Recording.fromJson(JsonObject().apply {
+            addProperty("kind", "http_in")
+            addProperty("url", "http://localhost/failed")
+            addProperty("method", "GET")
+            addProperty("status", 500)
+        })!!
+        pane.show(listOf(ok, failed))
+        val list = pane.descendants().filterIsInstance<JList<*>>().first { it.model.size == 2 }
+        val toggle = pane.descendants().filterIsInstance<ActionToolbar>()
+            .flatMap { it.actionGroup.getChildren(null).asSequence() }
+            .filterIsInstance<com.intellij.openapi.actionSystem.ToggleAction>().first { it.templateText == "Errors Only" }
+        val event = TestActionEvent.createTestEvent(toggle)
+        toggle.setSelected(event, true)
+        assertTrue(toggle.isSelected(event))
+        assertEquals(listOf(failed), (0 until list.model.size).map { list.model.getElementAt(it) })
+        toggle.setSelected(event, false)
+        assertEquals(2, list.model.size)
+        assertFalse(pane.descendants().any { it is javax.swing.JCheckBox })
     }
 
     fun `test stale Actuator success and error cannot replace the latest refresh`() {

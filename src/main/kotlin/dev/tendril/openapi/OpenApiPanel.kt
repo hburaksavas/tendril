@@ -102,6 +102,7 @@ internal class OpenApiPanel(
         border = dev.tendril.ui.Chrome.statusLine()
         isVisible = false
     }
+    private val detailScroll = ScrollPaneFactory.createScrollPane(detail, true)
     private var loaded: LoadedDoc? = null
     private var updatingSources = false
     private var generation = 0
@@ -181,7 +182,7 @@ internal class OpenApiPanel(
             }
         }.apply {
             firstComponent = ScrollPaneFactory.createScrollPane(tree, true)
-            secondComponent = ScrollPaneFactory.createScrollPane(detail, true)
+            secondComponent = detailScroll
         }
         add(top, BorderLayout.NORTH)
         loading.add(splitter, BorderLayout.CENTER)
@@ -240,13 +241,16 @@ internal class OpenApiPanel(
         onCount(result.doc?.operations?.size ?: 0)
         rebuild()
         val doc = result.doc
-        // the status line only warns: the document is an old copy, or did not load; the rest is in the tooltip
+        // the status line only warns: the document is an old copy, or did not load. It shows the first sentence of
+        // the reason; the whole of it (with what to check) is in its tooltip
+        val reason = result.error ?: "Nothing loaded"
         status.text = when {
-            doc == null -> result.error ?: "Nothing loaded"
+            doc == null -> firstSentence(reason)
             result.cachedAt != null -> "Last copy from " +
-                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(result.cachedAt)) + ": ${result.error}"
+                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(result.cachedAt)) + ": ${firstSentence(reason)}"
             else -> ""
         }
+        status.toolTipText = if (doc == null || result.cachedAt != null) reason else null
         status.foreground = JBColor.ORANGE
         status.isVisible = status.text.isNotEmpty()
         sources.toolTipText = clientsTooltip(result.source) ?: doc?.let {
@@ -260,14 +264,24 @@ internal class OpenApiPanel(
         val empty = tree.emptyText
         empty.clear()
         if (doc == null) {
-            empty.appendText(loaded?.error ?: "Loading…")
-            loaded?.let {
-                empty.appendLine("Start the application, or add the address of a document", SimpleTextAttributes.GRAYED_ATTRIBUTES, null)
+            // short, so it fits a narrow window; why it failed is in the status line below
+            if (loaded == null) empty.appendText("Loading…")
+            else {
+                empty.appendText("No API document")
+                empty.appendLine("Start the application, or add an address", SimpleTextAttributes.GRAYED_ATTRIBUTES, null)
                 empty.appendLine("Try again", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) { refresh() }
+                empty.appendText("   ", SimpleTextAttributes.REGULAR_ATTRIBUTES)
+                empty.appendText("Add address…", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) { addAddress() }
             }
             treeModel.reload()
             showEmpty("")
+            detailScroll.isVisible = false // nothing to show details of: the message gets the whole window
+            detailScroll.parent?.revalidate()
             return
+        }
+        if (!detailScroll.isVisible) {
+            detailScroll.isVisible = true
+            detailScroll.parent?.revalidate()
         }
         val q = search.text.trim().lowercase()
         val shown = doc.operations.filter { op ->
@@ -293,6 +307,13 @@ internal class OpenApiPanel(
     }
 
     private class TagNode(val name: String)
+
+    /** "localhost:8080 refused the connection. Is the application running? …" → its first sentence, at most 100 characters. */
+    private fun firstSentence(text: String): String {
+        val end = Regex("[.?!](\\s|$)").find(text)?.range?.first
+        val sentence = if (end != null) text.substring(0, end) else text
+        return if (sentence.length > 100) sentence.take(99).trimEnd() + "…" else sentence
+    }
 
     private fun bindRow(p: RowPainter, item: Any?) {
         when (item) {

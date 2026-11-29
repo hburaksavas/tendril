@@ -4,6 +4,13 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### Recordings
+- Each tab clears its own recordings: Incoming, Outgoing and Messages have a clear button next to their filters, and the Clear all button is gone. After asking, it removes only what the tab held when asked; recordings that arrive meanwhile stay
+- "Errors only" is a toggle button next to the path filter instead of a checkbox, so the filter keeps its width in a narrow list
+
+### API Docs
+- When no document loads, the window says so in three short lines (No API document, what to do, Try again and Add address links) and gives them the whole window. The status line shows the first sentence of the reason; the whole explanation is in its tooltip
+
 ## [0.14.0]
 
 ### Performance

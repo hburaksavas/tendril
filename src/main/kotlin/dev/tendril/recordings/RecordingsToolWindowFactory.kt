@@ -20,7 +20,6 @@ import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.*
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
-import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBList
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.components.JBTabbedPane
@@ -34,6 +33,7 @@ import dev.tendril.descriptorOf
 import dev.tendril.readInBackground
 import dev.tendril.endpoints.HttpMethodColors
 import dev.tendril.endpoints.toolbarOf
+import dev.tendril.endpoints.toggleAction
 import dev.tendril.http.HttpExecutor
 import dev.tendril.http.HttpFileType
 import dev.tendril.ui.Editors
@@ -114,22 +114,11 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
                     .showSettingsDialog(project, dev.tendril.settings.TendrilConfigurable::class.java)
             })
         }
+        // each tab clears its own recordings; this row only says whether the application is connected
         val top = JPanel(BorderLayout()).apply {
             border = dev.tendril.ui.Chrome.topRow()
-            add(
-                toolbarOf(
-                    "TendrilRecordings", this@RecordingsPanel,
-                    object : AnAction("Clear all recordings…", "Remove all recordings", TendrilIcons.ClearRecordings), DumbAware {
-                        override fun actionPerformed(e: AnActionEvent) = confirmClear()
-                    },
-                ),
-                BorderLayout.WEST,
-            )
-            add(JPanel(BorderLayout()).apply {
-                isOpaque = false
-                add(status.apply { border = JBUI.Borders.empty(0, 8) }, BorderLayout.CENTER)
-                add(toolbarOf("TendrilRecordingsSetup", this@RecordingsPanel, setup), BorderLayout.EAST)
-            }, BorderLayout.EAST)
+            add(status, BorderLayout.WEST)
+            add(toolbarOf("TendrilRecordingsSetup", this@RecordingsPanel, setup), BorderLayout.EAST)
         }
         add(top, BorderLayout.NORTH)
         add(tabs.component, BorderLayout.CENTER)
@@ -141,14 +130,6 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
     }
 
     override fun dispose() {}
-
-    private fun confirmClear() {
-        val snapshot = store.snapshotAll()
-        val counts = RecordingKind.entries.joinToString("\n") { "${TITLES.getValue(it)}: ${snapshot.getValue(it).size}" }
-        val choice = Messages.showOkCancelDialog(project, counts, "Clear all recordings?",
-            "Clear recordings", "Cancel", Messages.getWarningIcon())
-        if (choice == Messages.OK) store.clear(snapshot)
-    }
 
     fun showRoute(endpoint: Endpoint) {
         val pane = panes.getValue(RecordingKind.INCOMING)
@@ -246,9 +227,13 @@ internal class RecordingPane(
         textEditor.emptyText.text = "Filter by path"
         textEditor.accessibleContext.accessibleName = "Filter recordings by path"
     }
-    private val errorsOnly = JBCheckBox("Errors only").apply {
-        toolTipText = "Show HTTP 4xx and 5xx responses and failed requests"
-    }
+    /** Only HTTP 4xx and 5xx responses and failed requests; a toggle button next to the path filter. */
+    private var errorsOnly = false
+        set(value) {
+            if (field == value) return
+            field = value
+            refreshList()
+        }
     private val renderer = PainterListRenderer<Recording>(rightAligned = true, bind = ::bindRow)
     private val httpRenderer = HttpRecordingRenderer().apply { originFirst = kind == RecordingKind.OUTGOING }
     private val summary = SimpleColoredComponent().apply {
@@ -286,7 +271,6 @@ internal class RecordingPane(
         list.cellRenderer = if (kind == RecordingKind.MESSAGE) renderer else httpRenderer
         updateRowHeight()
         updateEmptyText()
-        errorsOnly.addItemListener { refreshList() }
         pathSearch.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) = refreshList()
         })
@@ -340,22 +324,37 @@ internal class RecordingPane(
             add(details.component, BorderLayout.CENTER)
         }
         val splitter = OnePixelSplitter(false, "tendril.recordings.$kind", 0.42f)
-        splitter.firstComponent = JPanel(BorderLayout()).apply {
-            if (kind != RecordingKind.MESSAGE) {
-                // one row for the filters; the route filter and new recordings get a second row only while they apply
-                add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-                    border = JBUI.Borders.empty(4, 8)
-                    add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                        add(pathSearch, BorderLayout.CENTER)
-                        add(errorsOnly, BorderLayout.EAST)
-                    }, BorderLayout.NORTH)
-                    add(notices.apply {
-                        isVisible = false
-                        add(clearRoute, BorderLayout.CENTER)
-                        add(newRecordings, BorderLayout.EAST)
-                    }, BorderLayout.SOUTH)
-                }, BorderLayout.NORTH)
+        // clears this tab only: what the other tabs hold stays
+        val clearAction = object : AnAction("Clear ${TITLE.getValue(kind)} Recordings…", "Remove the recordings of this tab", TendrilIcons.ClearRecordings), DumbAware {
+            override fun actionPerformed(e: AnActionEvent) = confirmClear()
+            override fun update(e: AnActionEvent) {
+                e.presentation.isEnabled = shown.isNotEmpty()
             }
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        }
+        val errorsAction = toggleAction("Errors Only", AllIcons.General.Error, { errorsOnly }) { errorsOnly = it }.apply {
+            templatePresentation.description = "Show only HTTP 4xx and 5xx responses and failed requests"
+        }
+        val clear = if (kind == RecordingKind.MESSAGE) toolbarOf("TendrilRecordings.$kind", this, clearAction)
+        else toolbarOf("TendrilRecordings.$kind", this, errorsAction, clearAction)
+        splitter.firstComponent = JPanel(BorderLayout()).apply {
+            // one row for the filters and the clear button; the route filter and new recordings get a second row only while they apply
+            add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+                border = JBUI.Borders.empty(4, 8)
+                add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                    if (kind != RecordingKind.MESSAGE) {
+                        add(pathSearch, BorderLayout.CENTER)
+                        add(clear, BorderLayout.EAST)
+                    } else {
+                        add(clear, BorderLayout.EAST)
+                    }
+                }, BorderLayout.NORTH)
+                add(notices.apply {
+                    isVisible = false
+                    add(clearRoute, BorderLayout.CENTER)
+                    add(newRecordings, BorderLayout.EAST)
+                }, BorderLayout.SOUTH)
+            }, BorderLayout.NORTH)
             val scroll = ScrollPaneFactory.createScrollPane(list, true)
             scroll.viewport.addChangeListener {
                 val width = scroll.viewport.extentSize.width
@@ -387,7 +386,7 @@ internal class RecordingPane(
 
     fun showRoute(endpoint: Endpoint) {
         pathSearch.text = ""
-        errorsOnly.isSelected = false
+        errorsOnly = false
         setRoute(endpoint)
     }
 
@@ -403,7 +402,7 @@ internal class RecordingPane(
         val query = pathSearch.text.trim()
         val recordings = shown.filter { recording ->
             val matchesPath = query.isEmpty() || RecordingText.shortUrl(recording, kind).contains(query, ignoreCase = true)
-            val matchesError = !errorsOnly.isSelected || recording.error != null || (recording.status ?: 0) in 400..599
+            val matchesError = !errorsOnly || recording.error != null || (recording.status ?: 0) in 400..599
             matchesPath && matchesError && route?.let { RecordingText.matchesRoute(recording, it) } != false
         }
         updateEmptyText()
@@ -457,11 +456,11 @@ internal class RecordingPane(
     }
 
     private fun updateEmptyText() {
-        if (route != null || shown.isNotEmpty() && (errorsOnly.isSelected || pathSearch.text.isNotBlank())) {
+        if (route != null || shown.isNotEmpty() && (errorsOnly || pathSearch.text.isNotBlank())) {
             list.emptyText.setText(if (route == null && pathSearch.text.isBlank()) "No matching errors" else "No matching recordings")
                 .appendLine("Clear filters", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) {
                     pathSearch.text = ""
-                    errorsOnly.isSelected = false
+                    errorsOnly = false
                     setRoute(null)
                 }
         } else {
@@ -549,6 +548,19 @@ internal class RecordingPane(
         }
     }
 
+    /** Asks, then removes the recordings of this tab that were there when asked; ones that arrive meanwhile stay. */
+    private fun confirmClear() {
+        val store = RecordingStore.getInstance(project)
+        val snapshot = store.snapshot(kind)
+        if (snapshot.isEmpty()) return
+        val what = TITLE.getValue(kind).lowercase()
+        val choice = Messages.showOkCancelDialog(
+            project, if (snapshot.size == 1) "1 $what recording will be removed." else "${snapshot.size} $what recordings will be removed.",
+            "Clear ${TITLE.getValue(kind)} Recordings", "Clear", "Cancel", Messages.getWarningIcon(),
+        )
+        if (choice == Messages.OK) store.clear(mapOf(kind to snapshot))
+    }
+
     private fun generateTest(parent: Disposable) {
         val recording = list.selectedValue ?: return
         val outgoing = RecordingStore.getInstance(project).snapshot(RecordingKind.OUTGOING)
@@ -611,6 +623,10 @@ internal class RecordingPane(
         return Messages.showYesNoDialog(
             project, "This sends a real ${r.method} request to $host. Continue?", "Replay request", Messages.getWarningIcon(),
         ) == Messages.YES
+    }
+
+    private companion object {
+        val TITLE = mapOf(RecordingKind.INCOMING to "Incoming", RecordingKind.OUTGOING to "Outgoing", RecordingKind.MESSAGE to "Message")
     }
 }
 
