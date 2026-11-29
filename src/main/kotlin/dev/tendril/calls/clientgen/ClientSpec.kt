@@ -36,7 +36,15 @@ data class EndpointSpec(
     val port: String,
     /** What could not be carried over, for the summary. */
     val notes: List<String>,
+    /** Where a new client sends its calls by default; null: `http://localhost:[port]`. */
+    val baseUrl: String? = null,
 )
+
+/**
+ * How Java DTOs are written: records, or classes (with Lombok's `@Data` when the project has Lombok, else private
+ * fields with getters and setters). Kotlin DTOs are data classes either way.
+ */
+enum class DtoStyle { RECORD, CLASS }
 
 /** A class of the backend copied as a DTO: a record (or class) with its JSON fields, or an enum. */
 data class DtoSpec(
@@ -45,6 +53,8 @@ data class DtoSpec(
     val typeParameters: List<String>,
     val fields: List<Field>,
     val constants: List<String>? = null,
+    /** The object of a `@SpringQueryMap` parameter: written as a class with getters, which is what Feign reads. */
+    val queryObject: Boolean = false,
 ) {
     data class Field(val name: String, val jsonName: String?, val type: TypeRef)
 
@@ -70,8 +80,17 @@ object ClientText {
     )
     private const val WEB = "org.springframework.web.bind.annotation."
 
-    /** Where generated code lives: the file's package, and the package the DTOs go to. */
-    class Context(val kotlin: Boolean, val filePackage: String, val dtoPackage: String, val imports: MutableSet<String> = sortedSetOf())
+    /**
+     * Where generated code lives: the file's package, and the package the DTOs go to ([dtoPackageOf] when they are
+     * spread over several, such as `request` and `response`).
+     */
+    class Context(
+        val kotlin: Boolean,
+        val filePackage: String,
+        val dtoPackage: String,
+        val imports: MutableSet<String> = sortedSetOf(),
+        val dtoPackageOf: (String) -> String = { dtoPackage },
+    )
 
     fun type(t: TypeRef, c: Context, nullable: Boolean = false): String {
         val text = when (t.kind) {
@@ -85,7 +104,8 @@ object ClientText {
                 } else "${type(component, c)}[]"
             }
             TypeRef.Kind.DTO -> {
-                if (c.dtoPackage != c.filePackage && c.dtoPackage.isNotEmpty()) c.imports += "${c.dtoPackage}.${t.name}"
+                val pkg = c.dtoPackageOf(t.name)
+                if (pkg != c.filePackage && pkg.isNotEmpty()) c.imports += "$pkg.${t.name}"
                 t.name + args(t, c)
             }
             TypeRef.Kind.CLASS -> {
@@ -167,6 +187,32 @@ object ClientText {
         val head = header(c)
         return if (c.kotlin) "$head@FeignClient($attrs)\ninterface $name {\n$method}\n"
         else "$head@FeignClient($attrs)\npublic interface $name {\n$method}\n"
+    }
+
+    /**
+     * A DTO file in the given [style]. A class is a JavaBean with getters and setters (Lombok's `@Data` when
+     * [lombok]); that is also what Feign's `@SpringQueryMap` reads, so a query object is always a class.
+     */
+    fun dto(d: DtoSpec, style: DtoStyle, lombok: Boolean, c: Context): String {
+        if (c.kotlin || d.isEnum || style == DtoStyle.RECORD) return dto(d, records = true, c)
+        val typeParams = if (d.typeParameters.isEmpty()) "" else d.typeParameters.joinToString(", ", "<", ">")
+        val source = "/** Copied by Tendril from ${d.sourceName}. */\n"
+        val fields = d.fields.joinToString("") { f -> "    ${json(f, c)}private ${type(f.type, c)} ${f.name};\n" }
+        val body = if (lombok) {
+            c.imports += "lombok.AllArgsConstructor"
+            c.imports += "lombok.Data"
+            c.imports += "lombok.NoArgsConstructor"
+            "@Data\n@NoArgsConstructor\n@AllArgsConstructor\npublic class ${d.name}$typeParams {\n$fields}\n"
+        } else {
+            val accessors = d.fields.joinToString("") { f ->
+                val t = type(f.type, c)
+                val cap = f.name.replaceFirstChar { it.uppercaseChar() }
+                "\n    public $t get$cap() {\n        return ${f.name};\n    }\n" +
+                    "\n    public void set$cap($t ${f.name}) {\n        this.${f.name} = ${f.name};\n    }\n"
+            }
+            "public class ${d.name}$typeParams {\n$fields$accessors}\n"
+        }
+        return header(c) + source + body
     }
 
     /** A DTO file; Java DTOs are records when [records], else classes with public fields. */

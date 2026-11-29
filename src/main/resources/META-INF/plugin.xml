@@ -29,6 +29,8 @@
     <depends optional="true" config-file="tendril-maven.xml">org.jetbrains.idea.maven</depends>
 
     <extensions defaultExtensionNs="com.intellij">
+        <!-- the one Spring profile Tendril works with, chosen in the status bar -->
+        <statusBarWidgetFactory id="TendrilSpringProfile" implementation="dev.tendril.config.ProfileWidgetFactory"/>
         <completion.contributor language="Properties"
                                 implementationClass="dev.tendril.config.SpringPropertyCompletionContributor"/>
         <completion.contributor language="yaml"

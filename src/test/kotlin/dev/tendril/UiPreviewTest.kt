@@ -13,8 +13,16 @@ import dev.tendril.recordings.Recording
 import dev.tendril.recordings.RecordingKind
 import dev.tendril.recordings.RecordingPane
 
-/** Not a test of behaviour: renders the main panels with sample data to PNG files in build/ui-preview. */
+/**
+ * Not a test of behaviour: renders the main panels with sample data to PNG files in build/ui-preview, toolbars
+ * included. The IDE's own icons only appear when this class runs on its own
+ * (`gradlew test --tests dev.tendril.UiPreviewTest`): in a full run an earlier test has already loaded them as
+ * placeholders, and the pictures show the layout with empty icon places.
+ */
 class UiPreviewTest : SpringTestCase() {
+
+    /** Tests run with placeholder icons; the pictures should show the IDE's real ones. */
+    override fun isIconRequired() = true
 
     private val host = object : RequestHost {
         override fun sendRequest(text: String) {}
@@ -147,10 +155,7 @@ class UiPreviewTest : SpringTestCase() {
         UiSnapshot.save(incoming, "endpoints-incoming", 820, 360)
 
         val outgoing = FeignPanel(project, host) {}
-        outgoing.show(
-            listOf("(default)", "test"),
-            FeignScanner.scan(project).map { FeignResolver.resolve(project, it, null) },
-        )
+        outgoing.show(FeignScanner.scan(project).map { FeignResolver.resolve(project, it, null) })
         UiSnapshot.save(outgoing, "endpoints-outgoing", 820, 360)
         UiSnapshot.save(incoming, "endpoints-incoming-narrow", 300, 360)
         UiSnapshot.save(outgoing, "endpoints-outgoing-narrow", 300, 360)
@@ -174,6 +179,16 @@ class UiPreviewTest : SpringTestCase() {
         docs.descendants().filterIsInstance<javax.swing.JTree>().first().setSelectionRow(1)
         UiSnapshot.save(docs, "api-docs", 900, 380)
         UiSnapshot.save(docs, "api-docs-narrow", 340, 600)
+
+        val dialog = dev.tendril.openapi.GenerateFeignClientDialog(
+            project, spec,
+            dev.tendril.openapi.ApiSource(dev.tendril.openapi.ApiSource.Kind.FEIGN, "inventory-service", "http://localhost:8081/v3/api-docs", null, "http://localhost:8081", listOf("inventory-service")),
+            spec.operations,
+        )
+        com.intellij.openapi.util.Disposer.register(testRootDisposable, dialog.disposable)
+        // a dialog builds no window in tests: its centre panel is made directly
+        val center = dialog.javaClass.getDeclaredMethod("createCenterPanel").apply { isAccessible = true }.invoke(dialog) as javax.swing.JComponent
+        UiSnapshot.save(center, "generate-feign-client", 720, 560)
 
         val failed = dev.tendril.openapi.OpenApiPanel(project, host) {}.also { com.intellij.openapi.util.Disposer.register(testRootDisposable, it) }
         failed.show(dev.tendril.openapi.LoadedDoc(
@@ -222,6 +237,11 @@ class UiPreviewTest : SpringTestCase() {
 
         UiSnapshot.save(incomingPane, "recordings-incoming-narrow", 650, 380)
         UiSnapshot.save(incomingPane, "recordings-incoming-narrower", 480, 380)
+
+        val recordings = dev.tendril.recordings.RecordingsPanel(project).also { com.intellij.openapi.util.Disposer.register(testRootDisposable, it) }
+        UiSnapshot.save(recordings, "recordings-window", 900, 300)
+        UiSnapshot.save(recordings, "recordings-window-narrow", 480, 300)
+
 
         val outgoingPane = RecordingPane(project, RecordingKind.OUTGOING)
         val records = listOf(

@@ -4,6 +4,26 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### API Docs: Generate Feign Client
+- Right-click an operation, a tag or a selection (or use the link in the details) and choose Generate Feign Client: the operations become Feign methods with their path, query and header parameters, request body and response type
+- Write to an existing Feign client, to any interface picked with Choose…, or to a new client in a package picked from the project; a method name the interface has already gets a number
+- Request and response classes are made from the document's schemas (`$ref`, `allOf`, nested objects, arrays, maps, enums, dates, UUIDs): records, or classes (Lombok `@Data` when the project has Lombok, else getters and setters); Kotlin projects get data classes
+- They go to `request` and `response` packages next to the client, created as needed (or to one package of your choice). A class that is there already is kept and the summary says so; classes of the same name elsewhere in the project are used instead only when asked
+- Query parameters can go into one object passed with `@SpringQueryMap` (operations with two or more; the object is a class with getters, which is what Feign reads). Header parameters become `@RequestHeader`; an `Authorization` header parameter is offered when the document declares security
+- A new client gets `name`, `path` (the base path of the document's server) and, when chosen, `url = "${service.url:<address of the document>}"`
+- Expand All and Collapse All in the toolbar; a tag you close stays closed when the list is filtered or reloaded
+
+### Create Feign Client Method
+- With no Spring Boot application class or Feign client in the project, a new client is written to the first module with Java sources
+
+### One profile for every window
+- The Spring profile is chosen in the status bar ("Profile: dev"), for every window at once: Feign and application addresses, inlay hints, API documents and messaging destinations follow it. It lists every profile of the config files and is hidden in a project that has none. The profile list in the Outgoing tab is gone
+
+### Recordings
+- One top bar: whether the application is connected and the recorder setup menu sit in the tab row, next to the tabs
+- Messages has the same top row as the other tabs: a filter by destination, routing key or exchange, an Errors Only toggle (listeners that failed) and the clear button
+- The line under a recording's title starts with the time and no longer repeats the handler, which is in the list row and behind Go to Controller
+
 ## [0.14.1]
 
 ### Recordings

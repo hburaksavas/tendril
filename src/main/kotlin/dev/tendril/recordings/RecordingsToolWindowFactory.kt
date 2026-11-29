@@ -82,7 +82,8 @@ class RecordingsToolWindowFactory : ToolWindowFactory, DumbAware {
 
 internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayout()), Disposable {
     private val store = RecordingStore.getInstance(project)
-    private val status = SimpleColoredComponent()
+    // the connection state and the setup menu sit in the tab row, so the window has one top bar; each tab needs its own copy
+    private val statuses = List(4) { SimpleColoredComponent().apply { isOpaque = false } }
     private val tabs = dev.tendril.ui.TabStrip(project, this)
     private val panes = mapOf(
         RecordingKind.INCOMING to RecordingPane(project, RecordingKind.INCOMING, this, onSetup = ::copyArgument),
@@ -91,11 +92,6 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
     )
 
     init {
-        tabs.addIconTab("Incoming", TendrilIcons.Incoming, "Incoming requests", panes.getValue(RecordingKind.INCOMING))
-        tabs.addIconTab("Outgoing", TendrilIcons.Outgoing, "Outgoing calls", panes.getValue(RecordingKind.OUTGOING))
-        tabs.addIconTab("Messages", AllIcons.Toolwindows.ToolWindowMessages, "Messages", panes.getValue(RecordingKind.MESSAGE))
-        tabs.addIconTab("Mocks", AllIcons.FileTypes.Json, "Mocks: responses the recorder gives instead of a Feign call or a controller", dev.tendril.mocks.MocksPane(project, this))
-
         // setting the recorder up is done once, so it waits behind a menu (and in the empty lists)
         val setup = DefaultActionGroup("Set Up the Recorder", true).apply {
             templatePresentation.icon = AllIcons.Actions.More
@@ -114,13 +110,20 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
                     .showSettingsDialog(project, dev.tendril.settings.TendrilConfigurable::class.java)
             })
         }
-        // each tab clears its own recordings; this row only says whether the application is connected
-        val top = JPanel(BorderLayout()).apply {
-            border = dev.tendril.ui.Chrome.topRow()
-            add(status, BorderLayout.WEST)
+        // each tab clears its own recordings; the tab row only adds whether the application is connected
+        fun side(index: Int) = JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
+            isOpaque = false
+            border = JBUI.Borders.emptyLeft(8)
+            add(statuses[index], BorderLayout.CENTER)
             add(toolbarOf("TendrilRecordingsSetup", this@RecordingsPanel, setup), BorderLayout.EAST)
         }
-        add(top, BorderLayout.NORTH)
+        tabs.addIconTab("Incoming", TendrilIcons.Incoming, "Incoming requests", panes.getValue(RecordingKind.INCOMING), side(0))
+        tabs.addIconTab("Outgoing", TendrilIcons.Outgoing, "Outgoing calls", panes.getValue(RecordingKind.OUTGOING), side(1))
+        tabs.addIconTab("Messages", AllIcons.Toolwindows.ToolWindowMessages, "Messages", panes.getValue(RecordingKind.MESSAGE), side(2))
+        tabs.addIconTab(
+            "Mocks", AllIcons.FileTypes.Json, "Mocks: responses the recorder gives instead of a Feign call or a controller",
+            dev.tendril.mocks.MocksPane(project, this), side(3),
+        )
         add(tabs.component, BorderLayout.CENTER)
 
         store.addListener(this) { ApplicationManager.getApplication().invokeLater({ update() }, ModalityState.any()) }
@@ -143,15 +146,17 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
             tabs.setTooltip(kind.ordinal, "${TITLES.getValue(kind)}: ${store.snapshot(kind).size}")
         }
         // a dot and a word; the port and what to do are in the tooltip
-        status.clear()
         val port = RecorderServer.getInstance().port
         val connected = port != 0 && RecorderAgent.isConnected(project)
-        status.icon = dev.tendril.ui.Dot(if (port == 0) Palette.FAILED else if (connected) Palette.OK else Palette.MUTED)
-        status.append(if (port == 0) "Not listening" else if (connected) "Connected" else "Waiting", SimpleTextAttributes.GRAYED_ATTRIBUTES)
-        status.toolTipText = when {
-            port == 0 -> "The IDE could not open the recorder port; see the recorder settings"
-            connected -> "The application is connected to the recorder on port $port"
-            else -> "Waiting for an application started with the recorder (port $port)"
+        statuses.forEach { status ->
+            status.clear()
+            status.icon = dev.tendril.ui.Dot(if (port == 0) Palette.FAILED else if (connected) Palette.OK else Palette.MUTED)
+            status.append(if (port == 0) "Not listening" else if (connected) "Connected" else "Waiting", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+            status.toolTipText = when {
+                port == 0 -> "The IDE could not open the recorder port; see the recorder settings"
+                connected -> "The application is connected to the recorder on port $port"
+                else -> "Waiting for an application started with the recorder (port $port)"
+            }
         }
     }
 
@@ -224,8 +229,8 @@ internal class RecordingPane(
         }
     }
     private val pathSearch = SearchTextField(false).apply {
-        textEditor.emptyText.text = "Filter by path"
-        textEditor.accessibleContext.accessibleName = "Filter recordings by path"
+        textEditor.emptyText.text = if (kind == RecordingKind.MESSAGE) "Filter by destination" else "Filter by path"
+        textEditor.accessibleContext.accessibleName = "Filter recordings"
     }
     /** Only HTTP 4xx and 5xx responses and failed requests; a toggle button next to the path filter. */
     private var errorsOnly = false
@@ -333,21 +338,18 @@ internal class RecordingPane(
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
         }
         val errorsAction = toggleAction("Errors Only", AllIcons.General.Error, { errorsOnly }) { errorsOnly = it }.apply {
-            templatePresentation.description = "Show only HTTP 4xx and 5xx responses and failed requests"
+            templatePresentation.description = if (kind == RecordingKind.MESSAGE) "Show only messages whose listener failed"
+            else "Show only HTTP 4xx and 5xx responses and failed requests"
         }
-        val clear = if (kind == RecordingKind.MESSAGE) toolbarOf("TendrilRecordings.$kind", this, clearAction)
-        else toolbarOf("TendrilRecordings.$kind", this, errorsAction, clearAction)
+        val clear = toolbarOf("TendrilRecordings.$kind", this, errorsAction, clearAction)
         splitter.firstComponent = JPanel(BorderLayout()).apply {
             // one row for the filters and the clear button; the route filter and new recordings get a second row only while they apply
             add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
                 border = JBUI.Borders.empty(4, 8)
+                // the same row in every tab: the filter, Errors Only and the clear button
                 add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                    if (kind != RecordingKind.MESSAGE) {
-                        add(pathSearch, BorderLayout.CENTER)
-                        add(clear, BorderLayout.EAST)
-                    } else {
-                        add(clear, BorderLayout.EAST)
-                    }
+                    add(pathSearch, BorderLayout.CENTER)
+                    add(clear, BorderLayout.EAST)
                 }, BorderLayout.NORTH)
                 add(notices.apply {
                     isVisible = false
@@ -401,7 +403,7 @@ internal class RecordingPane(
     private fun refreshList() {
         val query = pathSearch.text.trim()
         val recordings = shown.filter { recording ->
-            val matchesPath = query.isEmpty() || RecordingText.shortUrl(recording, kind).contains(query, ignoreCase = true)
+            val matchesPath = query.isEmpty() || filterText(recording).contains(query, ignoreCase = true)
             val matchesError = !errorsOnly || recording.error != null || (recording.status ?: 0) in 400..599
             matchesPath && matchesError && route?.let { RecordingText.matchesRoute(recording, it) } != false
         }
@@ -432,6 +434,11 @@ internal class RecordingPane(
     private fun updateRowHeight() {
         list.fixedCellHeight = if (kind == RecordingKind.MESSAGE) JBUI.scale(28) else httpRenderer.rowHeight(list.font)
     }
+
+    /** What the filter field searches: the path (with the host for an outgoing call), or a message's destination. */
+    private fun filterText(r: Recording): String = if (kind == RecordingKind.MESSAGE) {
+        listOfNotNull(r.transport, r.destination, r.routingKey, r.exchange).joinToString(" ")
+    } else RecordingText.shortUrl(r, kind)
 
     private fun updateNewRecordings() {
         val count = (0 until model.size).count { model.getElementAt(it) in pendingRecordings }
@@ -508,11 +515,13 @@ internal class RecordingPane(
             if (kind != RecordingKind.MESSAGE || r.durationMs > 0) {
                 facts.append("${r.durationMs} ms   ", SimpleTextAttributes.REGULAR_ATTRIBUTES)
             }
+            // most important first, so a narrow window cuts the least useful part; the handler is in the list row and
+            // behind Go to Controller, so it is not repeated here
             val line = listOfNotNull(
-                r.mock?.let { "answered by the mock $it" },
-                r.handler?.let { "handled by $it" }, r.client?.let { "client $it" },
-                r.flow.takeIf { it > 0 }?.let { "flow $it" },
                 RecordingText.TIME.format(Date(r.time)),
+                r.mock?.let { "mocked by $it" },
+                r.client?.let { "client $it" },
+                r.flow.takeIf { it > 0 }?.let { "flow $it" },
             ).joinToString("  ·  ")
             facts.append(line, SimpleTextAttributes.GRAYED_ATTRIBUTES)
         }

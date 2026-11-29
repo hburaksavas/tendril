@@ -96,6 +96,11 @@ internal class ApiRootPanel(private val project: Project) : JPanel(BorderLayout(
         Disposer.register(this, incoming)
         Disposer.register(this, outgoing)
         Disposer.register(this, docs)
+        // the base address and the API documents depend on the profile chosen in the status bar (Outgoing listens itself)
+        project.messageBus.connect(this).subscribe(dev.tendril.config.SpringProfile.TOPIC, dev.tendril.config.SpringProfile.Listener {
+            incoming.refresh()
+            if (docsLoaded) docs.refresh()
+        })
     }
 
     override fun dispose() {}

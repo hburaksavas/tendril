@@ -55,8 +55,8 @@ class CreateFeignClientAction : AnAction() {
         val dialog = CreateClientDialog(project, endpoint, extractor.dtoSpecs, targets)
         if (!dialog.showAndGet()) return
         val plan = dialog.plan() ?: return
-        ClientTargets.write(plan).onSuccess {
-            val notes = plan.notes.takeIf { it.isNotEmpty() }?.joinToString("<br>", "<br>")
+        ClientTargets.write(plan).onSuccess { kept ->
+            val notes = (plan.notes + kept.map { "$it was there already and is kept" }).takeIf { it.isNotEmpty() }?.joinToString("<br>", "<br>")
             NotificationGroupManager.getInstance().getNotificationGroup("Tendril")
                 ?.createNotification("${plan.summary} in ${plan.info.project.name}.${notes.orEmpty()}", NotificationType.INFORMATION)
                 ?.notify(plan.info.project)

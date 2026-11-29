@@ -12,7 +12,6 @@ import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.pom.Navigatable
@@ -61,7 +60,6 @@ internal class FeignPanel(
     private val treeModel = DefaultTreeModel(root)
     private val tree = Tree(treeModel)
     private val search = SearchTextField()
-    private val profiles = ComboBox<String>()
     private val status = JBLabel().apply {
         foreground = JBColor.GRAY
         font = UIUtil.getLabelFont(UIUtil.FontSize.SMALL)
@@ -70,7 +68,6 @@ internal class FeignPanel(
     }
     private val renderer = PainterTreeRenderer(::bindRow)
     private var all: List<FeignClientInfo> = emptyList()
-    private var updatingProfiles = false
 
     init {
         tree.isRootVisible = false
@@ -107,13 +104,8 @@ internal class FeignPanel(
             override fun removeUpdate(e: DocumentEvent) = applyFilter()
             override fun changedUpdate(e: DocumentEvent) = applyFilter()
         })
-        profiles.toolTipText = "Profile: the Spring profile used to resolve the addresses"
-        profiles.addActionListener {
-            if (updatingProfiles) return@addActionListener
-            val selected = profiles.selectedItem as? String
-            FeignResolver.selectProfile(project, selected?.takeIf { it != DEFAULT })
-            refresh()
-        }
+        // the profile is chosen in the status bar, for every window at once
+        project.messageBus.connect(this).subscribe(dev.tendril.config.SpringProfile.TOPIC, dev.tendril.config.SpringProfile.Listener { refresh() })
 
         val left = JPanel(FlowLayout(FlowLayout.LEFT, 4, 0)).apply {
             isOpaque = false
@@ -125,7 +117,6 @@ internal class FeignPanel(
                     },
                 ),
             )
-            add(profiles)
         }
         val more = DefaultActionGroup("More", true).apply {
             templatePresentation.icon = AllIcons.Actions.More
@@ -154,24 +145,17 @@ internal class FeignPanel(
 
     fun refresh() {
         val version = ++refreshVersion
-        ReadAction.nonBlocking<Pair<List<String>, List<FeignClientInfo>>> {
-            val defs = FeignScanner.cached(project)
+        ReadAction.nonBlocking<List<FeignClientInfo>> {
             val profile = FeignResolver.selectedProfile(project)
-            val known = listOf(DEFAULT) + (choosableProfiles(defs) + listOfNotNull(profile)).distinct().sorted()
-            known to defs.map { FeignResolver.resolve(project, it, profile) }
+            FeignScanner.cached(project).map { FeignResolver.resolve(project, it, profile) }
         }
             .inSmartMode(project)
             .expireWith(this)
-            .finishOnUiThread(ModalityState.any()) { (known, infos) -> if (version == refreshVersion) show(known, infos) }
+            .finishOnUiThread(ModalityState.any()) { infos -> if (version == refreshVersion) show(infos) }
             .submit(AppExecutorUtil.getAppExecutorService())
     }
 
-    fun show(known: List<String>, infos: List<FeignClientInfo>) {
-        updatingProfiles = true
-        profiles.removeAllItems()
-        known.forEach { profiles.addItem(it) }
-        profiles.selectedItem = FeignResolver.selectedProfile(project) ?: DEFAULT
-        updatingProfiles = false
+    fun show(infos: List<FeignClientInfo>) {
         all = infos
         onCount(infos.sumOf { it.def.calls.size })
         applyFilter()
@@ -419,7 +403,6 @@ internal class FeignPanel(
     private companion object {
         private const val SET_ADDRESS = "Set address…"
         private val PLACEHOLDER = Regex("""\$\{[^}]*}""")
-        const val DEFAULT = "(default)"
     }
 }
 

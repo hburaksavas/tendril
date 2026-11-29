@@ -19,6 +19,7 @@ object UiSnapshot {
             component.setSize(width, height)
             attach(component, true) // editors are created when a component is shown
             try {
+                fillToolbars(component)
                 layoutAll(component)
                 layoutAll(component)
                 val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
@@ -37,6 +38,18 @@ object UiSnapshot {
     private fun attach(c: Component, show: Boolean) {
         if (c is EditorTextField) if (show) c.addNotify() else c.removeNotify()
         if (c is Container) c.components.forEach { attach(it, show) }
+    }
+
+    /**
+     * Toolbars fill themselves when they are shown on screen, which an off-screen component never is: ask each one
+     * to create its buttons now, so the picture has them.
+     */
+    private fun fillToolbars(c: Component) {
+        if (c is com.intellij.openapi.actionSystem.ActionToolbar) {
+            @Suppress("DEPRECATION")
+            c.updateActionsImmediately()
+        }
+        if (c is Container) c.components.forEach(::fillToolbars)
     }
 
     /** Lays [c] and everything in it out, as a frame would before painting. */

@@ -57,6 +57,7 @@ import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
+import javax.swing.tree.TreePath
 
 /**
  * The API Docs tab: an OpenAPI document (the application's `/v3/api-docs`, a called service's, an added address
@@ -103,6 +104,10 @@ internal class OpenApiPanel(
         isVisible = false
     }
     private val detailScroll = ScrollPaneFactory.createScrollPane(detail, true)
+    /** Tags the user closed, by name; kept across rebuilds of the list. */
+    private val collapsedTags = mutableSetOf<String>()
+    private var rebuilding = false
+
     private var loaded: LoadedDoc? = null
     private var updatingSources = false
     private var generation = 0
@@ -152,6 +157,16 @@ internal class OpenApiPanel(
                     object : DumbAwareAction("Reload", "Fetch the document again", AllIcons.Actions.Refresh) {
                         override fun actionPerformed(e: AnActionEvent) = refresh()
                     },
+                    object : DumbAwareAction("Expand All", "Open every tag", AllIcons.Actions.Expandall) {
+                        override fun actionPerformed(e: AnActionEvent) = setTagsExpanded(true)
+                        override fun update(e: AnActionEvent) { e.presentation.isEnabled = root.childCount > 0 }
+                        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                    },
+                    object : DumbAwareAction("Collapse All", "Close every tag", AllIcons.Actions.Collapseall) {
+                        override fun actionPerformed(e: AnActionEvent) = setTagsExpanded(false)
+                        override fun update(e: AnActionEvent) { e.presentation.isEnabled = root.childCount > 0 }
+                        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                    },
                 ),
                 BorderLayout.WEST,
             )
@@ -170,8 +185,15 @@ internal class OpenApiPanel(
             when (e.description) {
                 SEND_LINK -> send(op)
                 SOURCE_LINK -> goToSource(op)
+                GENERATE_LINK -> generateClient(listOf(op))
             }
         }
+
+        // a tag the user closes stays closed when the list is built again (a new filter, a reload)
+        tree.addTreeExpansionListener(object : javax.swing.event.TreeExpansionListener {
+            override fun treeExpanded(event: javax.swing.event.TreeExpansionEvent) = remember(event, expanded = true)
+            override fun treeCollapsed(event: javax.swing.event.TreeExpansionEvent) = remember(event, expanded = false)
+        })
 
         // side by side when there is room, one above the other in a narrow window
         val splitter = object : JBSplitter(false, "tendril.apiDocs.split", 0.45f) {
@@ -301,9 +323,32 @@ internal class OpenApiPanel(
             ops.forEach { node.add(DefaultMutableTreeNode(it)) }
             root.add(node)
         }
-        treeModel.reload()
-        TreeUtil.expandAll(tree)
+        rebuilding = true
+        try {
+            treeModel.reload()
+            // while filtering every match is shown; otherwise the tags the user closed stay closed
+            for (i in 0 until root.childCount) {
+                val tag = root.getChildAt(i) as DefaultMutableTreeNode
+                if (q.isNotEmpty() || (tag.userObject as TagNode).name !in collapsedTags) tree.expandPath(TreePath(tag.path))
+            }
+        } finally {
+            rebuilding = false
+        }
         showEmpty("Select an operation")
+    }
+
+    private fun remember(event: javax.swing.event.TreeExpansionEvent, expanded: Boolean) {
+        if (rebuilding || search.text.isNotBlank()) return
+        val tag = ((event.path.lastPathComponent as? DefaultMutableTreeNode)?.userObject as? TagNode)?.name ?: return
+        if (expanded) collapsedTags -= tag else collapsedTags += tag
+    }
+
+    /** Expand All / Collapse All: every tag at once. */
+    private fun setTagsExpanded(expanded: Boolean) {
+        for (i in 0 until root.childCount) {
+            val path = TreePath((root.getChildAt(i) as DefaultMutableTreeNode).path)
+            if (expanded) tree.expandPath(path) else tree.collapsePath(path)
+        }
     }
 
     private class TagNode(val name: String)
@@ -333,11 +378,34 @@ internal class OpenApiPanel(
     private fun selected(): ApiOperation? =
         (tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? ApiOperation
 
+    /** The selected operations, a selected tag standing for all of its operations, in the document's order. */
+    internal fun selectedOperations(): List<ApiOperation> {
+        val chosen = tree.selectionPaths.orEmpty().mapNotNull { it.lastPathComponent as? DefaultMutableTreeNode }.flatMap { node ->
+            when (node.userObject) {
+                is ApiOperation -> listOf(node.userObject as ApiOperation)
+                is TagNode -> (0 until node.childCount).mapNotNull { (node.getChildAt(it) as DefaultMutableTreeNode).userObject as? ApiOperation }
+                else -> emptyList()
+            }
+        }.toSet()
+        return loaded?.doc?.operations?.filter { it in chosen }.orEmpty()
+    }
+
+    /** Opens the Generate Feign Client dialog for [operations] and writes what it decides. */
+    private fun generateClient(operations: List<ApiOperation>) {
+        val result = loaded ?: return
+        val doc = result.doc ?: return
+        if (operations.isEmpty()) return
+        val dialog = GenerateFeignClientDialog(project, doc, result.source, operations)
+        if (dialog.showAndGet()) dialog.generate()
+    }
+
     private fun showDetail() {
         val op = selected()
         val doc = loaded?.doc
         if (op == null || doc == null) return showEmpty("Select an operation")
-        detail.text = OpenApiHtml.page(doc, op, links = mapOf(SEND_LINK to "Send request", SOURCE_LINK to "Go to source"))
+        detail.text = OpenApiHtml.page(
+            doc, op, links = mapOf(SEND_LINK to "Send request", SOURCE_LINK to "Go to source", GENERATE_LINK to "Generate Feign client"),
+        )
         detail.caretPosition = 0
     }
 
@@ -402,11 +470,22 @@ internal class OpenApiPanel(
             override fun update(e: AnActionEvent) { e.presentation.isEnabled = selected() != null }
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
         }
+        val generate = object : AnAction("Generate Feign Client…") {
+            override fun actionPerformed(e: AnActionEvent) = generateClient(selectedOperations())
+            override fun update(e: AnActionEvent) {
+                val count = selectedOperations().size
+                e.presentation.isEnabled = count > 0
+                e.presentation.text = if (count > 1) "Generate Feign Client for $count Operations…" else "Generate Feign Client…"
+            }
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        }
         return DefaultActionGroup(
             action("Send Request", ::send),
             Separator.create(),
             action("Go to Source", ::goToSource),
             action("Copy as .http Request", ::copyHttp),
+            Separator.create(),
+            generate,
         )
     }
 
@@ -439,6 +518,7 @@ internal class OpenApiPanel(
         const val SOURCE_KEY = "tendril.apiDocs.source"
         const val SEND_LINK = "tendril:send"
         const val SOURCE_LINK = "tendril:source"
+        const val GENERATE_LINK = "tendril:generate"
 
         /** Below this width the list and the details stack. */
         const val NARROW = 640

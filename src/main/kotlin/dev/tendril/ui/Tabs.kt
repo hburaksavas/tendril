@@ -22,8 +22,13 @@ internal class TabStrip(project: com.intellij.openapi.project.Project, parent: c
         tabs.addTab(info)
     }
 
-    fun addIconTab(title: String, icon: javax.swing.Icon, tooltip: String, content: javax.swing.JComponent) {
+    /** [side] is drawn in the tab row itself, right of the tabs, while this tab is selected. */
+    fun addIconTab(title: String, icon: javax.swing.Icon, tooltip: String, content: javax.swing.JComponent, side: javax.swing.JComponent? = null) {
         val info = com.intellij.ui.tabs.TabInfo(content).setText(title).setIcon(icon).setTooltipText(tooltip)
+        if (side != null) {
+            info.setSideComponent(side)
+            tabs.presentation.setSideComponentOnTabs(true)
+        }
         infos += info
         tabs.addTab(info)
     }

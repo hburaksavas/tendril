@@ -20,7 +20,7 @@ class FeignAddressActionTest : SpringTestCase() {
         """.trimIndent())
         val panel = FeignPanel(project, object : RequestHost { override fun sendRequest(text: String) {} }) {}
         Disposer.register(testRootDisposable, panel)
-        panel.show(listOf("(default)"), FeignScanner.scan(project).map { FeignResolver.resolve(project, it, null) })
+        panel.show(FeignScanner.scan(project).map { FeignResolver.resolve(project, it, null) })
         val tree = UIUtil.findComponentOfType(panel, Tree::class.java)!!
         tree.setSize(600, 200)
         tree.setSelectionRow(0)

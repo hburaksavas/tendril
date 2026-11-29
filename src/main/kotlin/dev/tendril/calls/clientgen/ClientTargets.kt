@@ -56,6 +56,8 @@ class TargetInfo(
     val usesUrl: Boolean,
     val records: Boolean,
     val anchor: SmartPsiElementPointer<PsiElement>?,
+    /** Lombok is on the class path: DTO classes get `@Data` instead of written-out getters and setters. */
+    val lombok: Boolean = false,
 )
 
 object ClientTargets {
@@ -97,6 +99,24 @@ object ClientTargets {
             target, clients, defaultPackage, kotlin,
             usesUrl = FeignScanner.cached(target).any { it.url.isNotBlank() }, records = records,
             anchor = anchor?.let { pointers.createSmartPsiElementPointer(it) },
+            lombok = JavaPsiFacade.getInstance(target).findClass("lombok.Data", GlobalSearchScope.allScope(target)) != null,
+        )
+    }
+
+    /**
+     * Any interface the user picked as the place for the methods: a Feign client keeps its `path`, another
+     * interface gets the methods with their full paths. Needs a read action in [target].
+     */
+    fun clientOf(target: Project, cls: PsiClass): TargetClient {
+        val profile = FeignResolver.selectedProfile(target)
+        val def = FeignScanner.cached(target).firstOrNull { it.cls.element == cls }
+        return TargetClient(
+            name = cls.name.orEmpty(), qualifiedName = cls.qualifiedName.orEmpty(),
+            packageName = (cls.containingFile as? PsiClassOwner)?.packageName.orEmpty(),
+            path = def?.let { FeignResolver.substitute(target, it.path, profile).first }.orEmpty(),
+            kotlin = cls.navigationElement.containingFile?.name?.endsWith(".kt") == true,
+            callsService = false, existingMethod = null,
+            pointer = SmartPointerManager.getInstance(target).createSmartPsiElementPointer(cls),
         )
     }
 
@@ -114,6 +134,12 @@ object ClientTargets {
         val dtoPackage: String,
         val methodName: String,
         val withUrl: Boolean,
+        /** Null: records when the language level has them, as the backend's classes are copied. */
+        val dtoStyle: DtoStyle? = null,
+        /** DTOs go to `request` and `response` packages next to the client instead of [dtoPackage]. */
+        val splitDtos: Boolean = false,
+        /** A class of the same simple name in the target is taken as the DTO already there. */
+        val reuseExisting: Boolean = true,
     )
 
     /** The files to write and the text of the method, computed from the choice. Needs a read action in the target. */
@@ -123,6 +149,8 @@ object ClientTargets {
         val kotlin: Boolean,
         val methodText: String,
         val methodImports: Set<String>,
+        /** The names the methods got, in order (a name the client has already gets a number). */
+        val methodNames: List<String>,
         /** New files: package to (file name to text). */
         val files: List<Triple<String, String, String>>,
         val reused: List<String>,
@@ -131,81 +159,137 @@ object ClientTargets {
         val summary: String
             get() = buildString {
                 val client = choice.client?.name ?: choice.newClientName
-                append(if (choice.client == null) "Creates $client with ${choice.methodName}" else "Adds ${choice.methodName} to $client")
-                val dtos = files.filter { it.second.removeSuffix(".kt").removeSuffix(".java") != choice.newClientName }
-                if (dtos.isNotEmpty()) append("; copies ${dtos.joinToString(", ") { it.second.substringBeforeLast('.') }} to ${choice.dtoPackage}")
+                val what = methodNames.singleOrNull() ?: "${methodNames.size} methods"
+                append(if (choice.client == null) "Creates $client with $what" else "Adds $what to $client")
+                val dtos = files.filter { choice.client != null || it.second.substringBeforeLast('.') != choice.newClientName }
+                if (dtos.isNotEmpty()) {
+                    append("; writes ${dtos.joinToString(", ") { it.second.substringBeforeLast('.') }}")
+                    append(" to ${dtos.map { it.first.ifEmpty { "the default package" } }.distinct().joinToString(" and ")}")
+                }
                 if (reused.isNotEmpty()) append("; uses the existing ${reused.joinToString(", ")}")
             }
     }
 
-    fun plan(info: TargetInfo, endpoint: EndpointSpec, dtos: List<DtoSpec>, choice: Choice): Plan {
+    fun plan(info: TargetInfo, endpoint: EndpointSpec, dtos: List<DtoSpec>, choice: Choice): Plan =
+        planMany(info, listOf(endpoint.copy(methodName = choice.methodName)), dtos, choice)
+
+    /**
+     * Several methods at once (the operations of an API document), each named after its endpoint's
+     * [EndpointSpec.methodName]. Needs a read action in the target.
+     */
+    fun planMany(info: TargetInfo, endpoints: List<EndpointSpec>, dtos: List<DtoSpec>, choice: Choice): Plan {
+        require(endpoints.isNotEmpty()) { "No endpoint to create a method for" }
         val kotlin = choice.client?.kotlin ?: info.kotlin
         val scope = GlobalSearchScope.projectScope(info.project)
         val cache = PsiShortNamesCache.getInstance(info.project)
         // a class with the same name in the target is taken as the DTO already there
-        val reused = dtos.mapNotNull { d ->
+        val reused = if (!choice.reuseExisting) emptyMap() else dtos.mapNotNull { d ->
             cache.getClassesByName(d.name, scope).firstOrNull()?.qualifiedName?.let { d.name to it }
         }.toMap()
         fun remap(t: TypeRef): TypeRef = when {
             t.kind == TypeRef.Kind.DTO && t.name in reused -> TypeRef(TypeRef.Kind.CLASS, reused.getValue(t.name), t.args.map(::remap))
             else -> t.copy(args = t.args.map(::remap))
         }
-        val e = endpoint.copy(params = endpoint.params.map { it.copy(type = remap(it.type)) }, returns = endpoint.returns?.let(::remap))
 
         val clientPackage = choice.client?.packageName ?: choice.packageName
-        val full = CallMatching.join(e.contextPath, e.path)
-        val notes = e.notes.toMutableList()
-        val clientPath = choice.client?.path ?: e.contextPath
-        val methodPath = when {
-            clientPath.isEmpty() || clientPath == "/" -> full
-            full == clientPath -> "/"
-            full.startsWith(clientPath.trimEnd('/') + "/") -> full.removePrefix(clientPath.trimEnd('/'))
-            else -> full.also { notes += "The client's path $clientPath is not the start of $full: check the method's path" }
+        // what a response reaches goes to `response`, the rest (bodies, query objects) to `request`
+        val responseSide = dtoClosure(endpoints.mapNotNull { it.returns }, dtos)
+        fun sub(name: String) = if (clientPackage.isEmpty()) name else "$clientPackage.$name"
+        fun dtoPackage(name: String) = when {
+            !choice.splitDtos -> choice.dtoPackage
+            name in responseSide -> sub("response")
+            else -> sub("request")
         }
-        val methodContext = ClientText.Context(kotlin, clientPackage, choice.dtoPackage)
-        val methodText = ClientText.method(e, choice.methodName, methodPath, methodContext)
+
+        val notes = mutableListOf<String>()
+        val clientPath = choice.client?.path ?: endpoints.first().contextPath
+        val taken = choice.client?.pointer?.element?.methods?.mapNotNull { it.name }?.toMutableSet() ?: mutableSetOf()
+        val methodContext = ClientText.Context(kotlin, clientPackage, choice.dtoPackage, dtoPackageOf = ::dtoPackage)
+        val names = mutableListOf<String>()
+        val methodText = endpoints.joinToString("\n") { original ->
+            val e = original.copy(params = original.params.map { it.copy(type = remap(it.type)) }, returns = original.returns?.let(::remap))
+            notes += e.notes
+            var name = e.methodName
+            var n = 2
+            while (name in taken) name = e.methodName + n++
+            taken += name
+            names += name
+            val full = CallMatching.join(e.contextPath, e.path)
+            val methodPath = when {
+                clientPath.isEmpty() || clientPath == "/" -> full
+                full == clientPath -> "/"
+                full.startsWith(clientPath.trimEnd('/') + "/") -> full.removePrefix(clientPath.trimEnd('/'))
+                else -> full.also { notes += "The client's path $clientPath is not the start of $full: check the method's path" }
+            }
+            ClientText.method(e, name, methodPath, methodContext)
+        }
 
         val files = mutableListOf<Triple<String, String, String>>()
         val ext = if (kotlin) "kt" else "java"
         for (d in dtos) {
             if (d.name in reused) continue
-            val c = ClientText.Context(kotlin, choice.dtoPackage, choice.dtoPackage)
+            val pkg = dtoPackage(d.name)
+            val c = ClientText.Context(kotlin, pkg, pkg, dtoPackageOf = ::dtoPackage)
             val remapped = d.copy(fields = d.fields.map { it.copy(type = remap(it.type)) })
-            files += Triple(choice.dtoPackage, "${d.name}.$ext", ClientText.dto(remapped, info.records, c))
+            // Feign's @SpringQueryMap reads getters, so a query object is a class whatever the style
+            val style = if (d.queryObject) DtoStyle.CLASS else choice.dtoStyle
+            val text = if (style == null) ClientText.dto(remapped, info.records, c) else ClientText.dto(remapped, style, info.lombok, c)
+            files += Triple(pkg, "${d.name}.$ext", text)
         }
         if (choice.client == null) {
-            val url = if (choice.withUrl) "\${${e.service}.url:http://localhost:${e.port}}" else null
-            val c = ClientText.Context(kotlin, clientPackage, choice.dtoPackage, methodContext.imports)
+            val e = endpoints.first()
+            val url = if (choice.withUrl) "\${${e.service}.url:${e.baseUrl ?: "http://localhost:${e.port}"}}" else null
+            val c = ClientText.Context(kotlin, clientPackage, choice.dtoPackage, methodContext.imports, ::dtoPackage)
             files += Triple(clientPackage, "${choice.newClientName}.$ext", ClientText.client(choice.newClientName, e.service, url, e.contextPath, methodText, c))
         }
-        return Plan(info, choice, kotlin, methodText, methodContext.imports, files, reused.keys.toList(), notes)
+        return Plan(info, choice, kotlin, methodText, methodContext.imports, names, files, reused.keys.toList(), notes.distinct())
     }
 
-    /** Writes [plan] into its project and opens the client there. Call on the EDT. */
-    fun write(plan: Plan): Result<Unit> = runCatching {
+    /** The DTOs [types] reach, through the fields of the DTOs. */
+    private fun dtoClosure(types: List<TypeRef>, dtos: List<DtoSpec>): Set<String> {
+        val byName = dtos.associateBy { it.name }
+        val out = mutableSetOf<String>()
+        fun visit(t: TypeRef) {
+            if (t.kind == TypeRef.Kind.DTO && out.add(t.name)) byName[t.name]?.fields?.forEach { visit(it.type) }
+            t.args.forEach(::visit)
+        }
+        types.forEach(::visit)
+        return out
+    }
+
+    /** Writes [plan] into its project and opens the client there; returns the files that were there already and are kept. Call on the EDT. */
+    fun write(plan: Plan): Result<List<String>> = runCatching {
         val project = plan.info.project
         val anchor = plan.choice.client?.pointer?.element ?: plan.info.anchor?.element
+        // the module of the client or the application class; without either, the first module with Java sources
         val module = anchor?.let { ModuleUtilCore.findModuleForPsiElement(it) }
-            ?: error("No module to write to in ${project.name}: open a Spring Boot application class or a Feign client there first")
+            ?: com.intellij.openapi.module.ModuleManager.getInstance(project).modules.firstOrNull {
+                ModuleRootManager.getInstance(it).getSourceRoots(JavaSourceRootType.SOURCE).isNotEmpty()
+            }
+            ?: error("No module with a source folder to write to in ${project.name}")
         var opened: Pair<PsiFile, Int>? = null
+        val kept = mutableListOf<String>()
         WriteCommandAction.writeCommandAction(project).withName("Create Feign Client Method").run<RuntimeException> {
             for ((pkg, name, text) in plan.files) {
                 val dir = PackageUtil.findOrCreateDirectoryForPackage(module, pkg, sourceRoot(module, anchor, plan.kotlin), false)
                     ?: error("Cannot create the package $pkg")
-                if (dir.findFile(name) != null) continue
+                if (dir.findFile(name) != null) {
+                    kept += if (pkg.isEmpty()) name else "$pkg.$name"
+                    continue
+                }
                 val file = PsiFileFactory.getInstance(project)
                     .createFileFromText(name, FileTypeManager.getInstance().getFileTypeByExtension(name.substringAfterLast('.')), text)
                 val added = dir.add(file) as PsiFile
                 CodeStyleManager.getInstance(project).reformat(added)
                 if (name.substringBeforeLast('.') == plan.choice.newClientName && plan.choice.client == null) {
-                    opened = added to added.text.indexOf(" ${plan.choice.methodName}(").coerceAtLeast(0)
+                    opened = added to added.text.indexOf(" ${plan.methodNames.first()}(").coerceAtLeast(0)
                 }
             }
             plan.choice.client?.let { client -> opened = insert(project, client, plan) }
         }
-        val (file, offset) = opened ?: return@runCatching
-        file.virtualFile?.let { OpenFileDescriptor(project, it, offset).navigate(true) }
+        opened?.let { (file, offset) -> file.virtualFile?.let { OpenFileDescriptor(project, it, offset).navigate(true) } }
         ProjectUtil.focusProjectWindow(project, true)
+        kept
     }
 
     /** Adds the method before the closing brace of [client] and the imports it needs, as text (Java or Kotlin). */
@@ -244,13 +328,13 @@ object ClientTargets {
         documents.commitDocument(document)
         CodeStyleManager.getInstance(project).reformatText(file, methodStart + shift, methodEnd + shift)
         documents.commitDocument(document)
-        val offset = document.text.indexOf(" ${plan.choice.methodName}(", methodStart + shift).coerceAtLeast(0)
+        val offset = document.text.indexOf(" ${plan.methodNames.first()}(", methodStart + shift).coerceAtLeast(0)
         return file to offset
     }
 
-    private fun sourceRoot(module: Module, anchor: PsiElement, kotlin: Boolean): com.intellij.psi.PsiDirectory {
+    private fun sourceRoot(module: Module, anchor: PsiElement?, kotlin: Boolean): com.intellij.psi.PsiDirectory {
         val roots = ModuleRootManager.getInstance(module).getSourceRoots(JavaSourceRootType.SOURCE)
-        val anchorFile = anchor.navigationElement.containingFile?.virtualFile
+        val anchorFile = anchor?.navigationElement?.containingFile?.virtualFile
         val language = if (kotlin) "/kotlin" else "/java"
         val root = roots.firstOrNull { it.path.endsWith(language) && anchorFile != null && com.intellij.openapi.vfs.VfsUtilCore.isAncestor(it, anchorFile, false) }
             ?: roots.firstOrNull { it.path.endsWith(language) }
