@@ -4,6 +4,8 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.15.0]
+
 ### API Docs: Generate Feign Client
 - Right-click an operation, a tag or a selection (or use the link in the details) and choose Generate Feign Client: the operations become Feign methods with their path, query and header parameters, request body and response type
 - Write to an existing Feign client, to any interface picked with Choose…, or to a new client in a package picked from the project; a method name the interface has already gets a number
