@@ -112,6 +112,31 @@ class HttpExecutorTest : TestCase() {
         }
     }
 
+    fun `test the no proxy list in its usual spellings`() {
+        val list = "*.corp.local; orders-api ,.bank.com.tr  10.20.0.0/16;payments:8443, http://legacy.internal/, <local>"
+        fun direct(host: String, port: Int = -1) = HttpExecutor.bypasses(list, host, port)
+        assertTrue(direct("customer.corp.local"))
+        assertTrue(direct("ORDERS-API"))
+        assertTrue(direct("bank.com.tr"))
+        assertTrue(direct("api.bank.com.tr"))
+        assertTrue(direct("10.20.3.4"))
+        assertTrue(direct("payments", 8443))
+        assertTrue(direct("legacy.internal"))
+        assertTrue(direct("intranet")) // <local>
+        assertFalse(direct("payments.corp.com", 8443))
+        assertFalse(direct("10.21.3.4"))
+        assertFalse(direct("corp.local.evil.com"))
+        assertFalse(direct("api.github.com"))
+        assertFalse(HttpExecutor.bypasses("payments:8443", "payments", 443))
+        assertFalse(HttpExecutor.bypasses("", "anything", -1))
+        // a word anywhere in the host, with one or two stars on each side
+        for (entry in listOf("*sirket*", "**sirket**")) {
+            assertTrue(HttpExecutor.bypasses(entry, "musteri-api.sirket.com.tr", 8080))
+            assertTrue(HttpExecutor.bypasses(entry, "sirketgw", -1))
+            assertFalse(HttpExecutor.bypasses(entry, "api.github.com", 443))
+        }
+    }
+
     fun `test an address that is not a URL`() {
         assertTrue(failure("orders-service/v1").startsWith("Not a valid address: orders-service/v1"))
     }

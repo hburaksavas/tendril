@@ -64,7 +64,9 @@ internal object HttpScratch {
  * The response of the request run from a `.http` editor, shown below it in the same tab: status, body (formatted)
  * and headers. [onClose], when given, is the close button of the header.
  */
-internal class HttpResponsePanel(private val project: Project, private val onClose: (() -> Unit)? = null) : JPanel(BorderLayout()) {
+internal class HttpResponsePanel(private val project: Project, private val onClose: (() -> Unit)? = null) : JPanel(BorderLayout()), com.intellij.openapi.Disposable {
+    /** Covers the response with a spinner while a request waits. */
+    private val loading = com.intellij.ui.components.JBLoadingPanel(BorderLayout(), this, 0)
     private val status = SimpleColoredComponent()
     private val body = Editors.viewer(project)
     private val headers = Editors.viewer(project)
@@ -118,8 +120,11 @@ internal class HttpResponsePanel(private val project: Project, private val onClo
                 add(body, BorderLayout.CENTER)
             }, BorderLayout.CENTER)
         }
-        add(response, BorderLayout.CENTER)
+        loading.add(response, BorderLayout.CENTER)
+        add(loading, BorderLayout.CENTER)
     }
+
+    override fun dispose() = cancelRequest()
 
     /** Runs a request taken from an editor file; variables come from the environment and the file's `@name = value` lines. */
     fun runBlock(block: String, fileText: String) {
@@ -134,12 +139,21 @@ internal class HttpResponsePanel(private val project: Project, private val onClo
     /** Sends [parsed]; the status line counts the seconds until the answer, and Cancel abandons it. */
     private fun execute(parsed: ParsedRequest) {
         cancelRequest()
-        val sending = "Sending ${parsed.method} ${parsed.url}"
+        var sending = "Sending ${parsed.method} ${parsed.url}"
         showHint(sending)
+        // direct or through which proxy: the first question when an answer does not come (a PAC script may take a moment)
+        ApplicationManager.getApplication().executeOnPooledThread {
+            val route = runCatching { HttpExecutor.route(java.net.URI.create(parsed.url.trim())) }.getOrNull() ?: return@executeOnPooledThread
+            ApplicationManager.getApplication().invokeLater { sending = "Sending ${parsed.method} ${parsed.url} ($route)" }
+        }
         val started = System.currentTimeMillis()
+        loading.setLoadingText("Waiting for the response")
+        loading.startLoading()
         ticker = javax.swing.Timer(1000) {
+            val seconds = (System.currentTimeMillis() - started) / 1000
             status.clear()
-            status.append("$sending   ${(System.currentTimeMillis() - started) / 1000} s", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+            status.append("$sending   $seconds s", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+            loading.setLoadingText("Waiting for the response   $seconds s")
         }.apply { start() }
         cancel.isVisible = true
         val future = runCatching { HttpExecutor.sendAsync(parsed) }.getOrElse { java.util.concurrent.CompletableFuture.failedFuture(it) }
@@ -158,6 +172,7 @@ internal class HttpResponsePanel(private val project: Project, private val onClo
         ticker?.stop()
         ticker = null
         cancel.isVisible = false
+        runCatching { loading.stopLoading() } // also on dispose, when the spinner may be gone
     }
 
     /** Abandons the request in flight, if any; also called when the editor tab closes. */

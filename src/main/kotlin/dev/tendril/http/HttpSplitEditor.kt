@@ -129,7 +129,7 @@ class HttpSplitEditor internal constructor(
     }
 
     override fun dispose() {
-        response.cancelRequest()
+        Disposer.dispose(response)
         Disposer.dispose(text)
     }
 

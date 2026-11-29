@@ -4,6 +4,15 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### HTTP client
+- Hosts on the "No proxy for" list of the IDE's manual proxy settings are reached directly, by the `.http` panel, the Recordings replay and API Docs. The list may be separated by commas, semicolons (as copied from Windows) or spaces, and may hold `*.domain`, `.domain`, `host:port`, `<local>` and IPv4 ranges such as `10.0.0.0/8`
+- While a request waits, the panel says whether it went directly or through which proxy
+- While a request waits, a spinner covers the response part with the seconds counted
+
+### API Docs
+- A Feign address that several clients call shows as one short entry, `orders-api +4  host`, in the source list; its tooltip names all the clients
+- While a document loads, a spinner covers the operations with the seconds counted
+
 ## [0.13.2]
 
 ### HTTP client

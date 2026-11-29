@@ -104,7 +104,7 @@ class UiPreviewTest : SpringTestCase() {
 
         UiSnapshot.save(EndpointsPanel(project, host) {}, "endpoints-empty", 820, 200)
 
-        val response = HttpResponsePanel(project)
+        val response = HttpResponsePanel(project).also { com.intellij.openapi.util.Disposer.register(testRootDisposable, it) }
         response.show(HttpResult(201, listOf("Content-Type" to "application/json"), "{\"id\":1,\"name\":\"Acme\"}", 42, 24))
         UiSnapshot.save(response, "response-section", 820, 380)
 

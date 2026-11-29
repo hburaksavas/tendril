@@ -171,7 +171,7 @@ object HttpExecutor {
         if (method == "PATCH") return patch(uri, request, responseTimeout)
 
         val url = uri.toURL()
-        val connection = (if (loopback(uri.host)) url.openConnection(Proxy.NO_PROXY) else url.openConnection()) as HttpURLConnection
+        val connection = url.openConnection(proxyFor(uri)) as HttpURLConnection
         opened(connection)
         if (connection is HttpsURLConnection) ideSslContext()?.let { connection.sslSocketFactory = it.socketFactory }
         connection.connectTimeout = Duration.ofSeconds(CONNECT_SECONDS).toMillis().toInt()
@@ -205,8 +205,10 @@ object HttpExecutor {
             .connectTimeout(Duration.ofSeconds(CONNECT_SECONDS))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .apply {
-                if (loopback(uri.host)) proxy(HttpClient.Builder.NO_PROXY)
-                else ProxySelector.getDefault()?.let { proxy(it) }
+                proxy(object : ProxySelector() {
+                    override fun select(target: URI) = listOf(proxyFor(target))
+                    override fun connectFailed(target: URI?, address: java.net.SocketAddress?, e: java.io.IOException?) {}
+                })
                 java.net.Authenticator.getDefault()?.let { authenticator(it) }
                 ideSslContext()?.let { sslContext(it) }
             }
@@ -230,10 +232,62 @@ object HttpExecutor {
         return h == "localhost" || h.endsWith(".localhost") || h.startsWith("127.") || h == "::1" || h == "0:0:0:0:0:0:0:1"
     }
 
+    /**
+     * The proxy for [uri]: none for loopback addresses and for hosts on the IDE's "No proxy for" list, else what the
+     * IDE's proxy settings choose. The list is matched here too, as the IDE splits it only at commas while a list
+     * copied from Windows uses semicolons, and knows neither `<local>` nor address ranges.
+     */
+    internal fun proxyFor(uri: URI): Proxy {
+        val host = uri.host ?: return Proxy.NO_PROXY
+        if (loopback(host)) return Proxy.NO_PROXY
+        val exceptions = if (ApplicationManager.getApplication() == null) null else runCatching {
+            (com.intellij.util.net.ProxySettings.getInstance().getProxyConfiguration()
+                as? com.intellij.util.net.ProxyConfiguration.StaticProxyConfiguration)?.exceptions
+        }.getOrNull()
+        if (exceptions != null && bypasses(exceptions, host, uri.port)) return Proxy.NO_PROXY
+        val chosen = runCatching { ProxySelector.getDefault()?.select(uri)?.firstOrNull() }.getOrNull()
+        return if (chosen == null || chosen.type() == Proxy.Type.DIRECT) Proxy.NO_PROXY else chosen
+    }
+
+    /**
+     * Whether [host] (with [port], -1 for none) is on a "No proxy for" list: entries separated by commas, semicolons or
+     * spaces; `*` wildcards, a leading dot for a domain and its hosts, an optional scheme and `:port`, `<local>` for
+     * names without a dot, and IPv4 ranges such as `10.0.0.0/8`.
+     */
+    internal fun bypasses(exceptions: String, host: String, port: Int): Boolean {
+        val h = host.trim('[', ']').lowercase()
+        return exceptions.split(Regex("""[,;\s]+""")).map { it.trim().lowercase() }.filter { it.isNotEmpty() }.any { raw ->
+            val entry = raw.substringAfter("://")
+            when {
+                entry == "<local>" -> '.' !in h && ':' !in h
+                Regex("""\d{1,3}(\.\d{1,3}){3}/\d{1,2}""").matches(entry) -> inRange(h, entry)
+                else -> {
+                    val target = entry.substringBefore('/')
+                    val portPart = target.substringAfterLast(':', "").takeIf { it.isNotEmpty() && it.all(Char::isDigit) && target.count { c -> c == ':' } == 1 }
+                    val name = if (portPart != null) target.substringBeforeLast(':') else target
+                    val portMatches = portPart == null || portPart.toIntOrNull() == port
+                    val pattern = if (name.startsWith(".")) "*$name" else name
+                    portMatches && name.isNotEmpty() && (Regex(pattern.split("*").joinToString(".*") { Regex.escape(it) }).matches(h) ||
+                        (name.startsWith(".") && h == name.drop(1)))
+                }
+            }
+        }
+    }
+
+    private fun inRange(host: String, cidr: String): Boolean {
+        fun ip(text: String): Long? = text.split('.').takeIf { it.size == 4 }?.map { it.toIntOrNull()?.takeIf { n -> n in 0..255 } ?: return null }
+            ?.fold(0L) { acc, n -> (acc shl 8) or n.toLong() }
+        val address = ip(host) ?: return false
+        val base = ip(cidr.substringBefore('/')) ?: return false
+        val bits = cidr.substringAfter('/').toInt().coerceIn(0, 32)
+        val mask = if (bits == 0) 0L else (0xFFFFFFFFL shl (32 - bits)) and 0xFFFFFFFFL
+        return (address and mask) == (base and mask)
+    }
+
     /** How a request to [uri] leaves this machine: `through proxy host:port`, or `direct`. */
     internal fun route(uri: URI?): String {
-        if (uri == null || loopback(uri.host)) return "direct"
-        val proxy = runCatching { ProxySelector.getDefault()?.select(uri)?.firstOrNull() }.getOrNull()
+        if (uri == null) return "direct"
+        val proxy = runCatching { proxyFor(uri) }.getOrNull()
         val address = proxy?.address() as? InetSocketAddress
         return if (proxy == null || proxy.type() == Proxy.Type.DIRECT || address == null) "direct"
         else "through proxy ${address.hostString}:${address.port}"

@@ -149,6 +149,11 @@ class OpenApiTest : SpringTestCase() {
         assertEquals("The invoice", op.responses.single().description?.trim())
     }
 
+    fun `test a feign address called by several clients gets a short label`() {
+        assertEquals("orders-api", OpenApiSources.feignLabel(listOf("orders-api")))
+        assertEquals("orders-api +2", OpenApiSources.feignLabel(listOf("orders-api", "customers-api", "payments-api")))
+    }
+
     fun `test spec files are found`() {
         yaml("api/openapi.yaml", "openapi: 3.0.0\ninfo:\n  title: x\npaths: {}")
         yaml("api/other.yaml", "openapi: 3.0.0")

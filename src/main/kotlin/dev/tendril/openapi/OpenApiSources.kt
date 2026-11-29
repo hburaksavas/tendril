@@ -71,7 +71,7 @@ object OpenApiSources {
             .groupBy { it.resolution.url!!.trimEnd('/') }
             .forEach { (base, infos) ->
                 val names = infos.map { it.name.ifBlank { it.def.className } }.distinct()
-                out += ApiSource(ApiSource.Kind.FEIGN, "${names.joinToString(", ")}  ${base.removePrefix("http://")}", base + DEFAULT_DOCS_PATH, null, base, names)
+                out += ApiSource(ApiSource.Kind.FEIGN, "${feignLabel(names)}  ${base.removePrefix("http://")}", base + DEFAULT_DOCS_PATH, null, base, names)
             }
 
         for (url in TendrilSettings.getInstance(project).state.apiDocsUrls) {
@@ -82,6 +82,10 @@ object OpenApiSources {
         }
         return out.distinctBy { it.key }
     }
+
+    /** `orders-api`, or `orders-api +4` when more clients call the same address; the combo's tooltip names them all. */
+    internal fun feignLabel(names: List<String>): String =
+        if (names.size <= 1) names.firstOrNull().orEmpty() else "${names.first()} +${names.size - 1}"
 
     private fun usable(url: String?) = url != null && url.startsWith("http") && "\${" !in url && "{{" !in url
 

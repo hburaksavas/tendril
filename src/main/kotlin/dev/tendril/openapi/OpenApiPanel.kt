@@ -69,9 +69,13 @@ internal class OpenApiPanel(
     private val onCount: (Int) -> Unit,
 ) : JPanel(BorderLayout()), Disposable {
     private val props = PropertiesComponent.getInstance(project)
+    /** Covers the operations with a spinner while a document loads; springdoc may take long on its first request. */
+    private val loading = com.intellij.ui.components.JBLoadingPanel(BorderLayout(), this, 0)
+    private var loadingTicker: javax.swing.Timer? = null
     private val sources = ComboBox<ApiSource>().apply {
         renderer = SimpleListCellRenderer.create { label, value, _ ->
             label.text = value?.label ?: ""
+            label.toolTipText = clientsTooltip(value)
             label.icon = when (value?.kind) {
                 ApiSource.Kind.APPLICATION -> dev.tendril.TendrilIcons.Incoming
                 ApiSource.Kind.FEIGN -> dev.tendril.TendrilIcons.Outgoing
@@ -119,6 +123,7 @@ internal class OpenApiPanel(
             override fun changedUpdate(e: DocumentEvent) = rebuild()
         })
         sources.addActionListener {
+            sources.toolTipText = clientsTooltip(sources.selectedItem as? ApiSource)
             if (updatingSources) return@addActionListener
             (sources.selectedItem as? ApiSource)?.let { props.setValue(SOURCE_KEY, it.key); load(it) }
         }
@@ -179,12 +184,13 @@ internal class OpenApiPanel(
             secondComponent = detailPanel
         }
         add(top, BorderLayout.NORTH)
-        add(splitter, BorderLayout.CENTER)
+        loading.add(splitter, BorderLayout.CENTER)
+        add(loading, BorderLayout.CENTER)
         add(status, BorderLayout.SOUTH)
         showEmpty("Loading…")
     }
 
-    override fun dispose() {}
+    override fun dispose() = stopLoading()
 
     /** Finds the sources again and reloads the selected one. */
     fun refresh() {
@@ -205,12 +211,29 @@ internal class OpenApiPanel(
     private fun load(source: ApiSource) {
         val mine = ++generation
         status.text = "Loading ${source.url ?: source.label}…"
+        startLoading("Loading ${source.label.substringBefore("  ")}")
         ApplicationManager.getApplication().executeOnPooledThread {
             val result = OpenApiSources.load(project, source)
             ApplicationManager.getApplication().invokeLater({
-                if (mine == generation && !Disposer.isDisposed(this)) show(result)
+                if (mine == generation && !Disposer.isDisposed(this)) { stopLoading(); show(result) }
             }, ModalityState.any())
         }
+    }
+
+    private fun startLoading(text: String) {
+        loadingTicker?.stop()
+        val started = System.currentTimeMillis()
+        loading.setLoadingText(text)
+        loading.startLoading()
+        loadingTicker = javax.swing.Timer(1000) {
+            loading.setLoadingText("$text   ${(System.currentTimeMillis() - started) / 1000} s")
+        }.apply { start() }
+    }
+
+    private fun stopLoading() {
+        loadingTicker?.stop()
+        loadingTicker = null
+        loading.stopLoading()
     }
 
     private fun show(result: LoadedDoc) {
@@ -333,6 +356,12 @@ internal class OpenApiPanel(
                     .createPopup().showInFocusCenter()
             }
         }
+    }
+
+    /** For a Feign address that several clients call: their names, which the combo's label shortens to `first +N`. */
+    private fun clientsTooltip(source: ApiSource?): String? = source?.clients?.takeIf { it.size > 1 }?.let { names ->
+        "<html>${names.size} clients call ${com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(source.baseUrl.orEmpty())}:<br>" +
+            names.joinToString("<br>") { com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(it) } + "</html>"
     }
 
     private fun label(element: PsiElement): String {
