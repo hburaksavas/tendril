@@ -4,6 +4,8 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.15.1]
+
 ### API Docs
 - A clearer detail page: the operation's method and path as a title, its summary, tags and operationId under it, and Send Request, Go to Source and Generate Feign Client as buttons, as in a recording's details
 - Parameters, the request body and the responses are captioned sections; parameters and schema fields are tables with Name, Type and Description columns, nested fields indented under their parent, and examples sit in a shaded box
