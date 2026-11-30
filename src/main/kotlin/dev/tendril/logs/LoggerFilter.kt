@@ -27,8 +27,9 @@ class LoggerFilterProvider : ConsoleFilterProviderEx {
 }
 
 /**
- * Links the logger column of Spring Boot's console lines. It is drawn as an inactive link (underlined on hover), so
- * a log full of links stays readable; the class is looked up only on click.
+ * Links the logger column of Spring Boot's console lines. It is drawn as an inactive link, so a log full of links
+ * stays readable; the class is looked up only on click. (A hover style would need internal API, which the Plugin
+ * Verifier rejects.)
  */
 class LoggerFilter(private val project: Project, private val scope: GlobalSearchScope) : Filter, DumbAware {
     override fun applyFilter(line: String, entireLength: Int): Filter.Result? {
@@ -39,7 +40,6 @@ class LoggerFilter(private val project: Project, private val scope: GlobalSearch
             offset + range.first, offset + range.last + 1, LoggerHyperlink(scope, line.substring(range)),
             scheme.getAttributes(CodeInsightColors.INACTIVE_HYPERLINK_ATTRIBUTES),
             scheme.getAttributes(CodeInsightColors.FOLLOWED_HYPERLINK_ATTRIBUTES),
-            scheme.getAttributes(CodeInsightColors.HYPERLINK_ATTRIBUTES),
         )))
     }
 }

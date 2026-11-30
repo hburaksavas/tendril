@@ -95,7 +95,8 @@ class HttpSplitEditor internal constructor(
     override fun getStructureViewBuilder(): StructureViewBuilder? = text.structureViewBuilder
     override fun getFilesToRefresh(): List<VirtualFile> = text.filesToRefresh
     override fun getTabActions(): ActionGroup? = text.tabActions
-    override fun isEditorLoaded() = text.isEditorLoaded
+    // isEditorLoaded is internal API (the Plugin Verifier fails on it): not overridden; the platform tracks loading
+    // on the Editor itself, which getEditor() forwards
 
     /** Sends [block], a request of this file ([fileText]), and shows its response below the editor. */
     internal fun run(block: String, fileText: String) {

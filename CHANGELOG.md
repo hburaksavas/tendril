@@ -4,6 +4,9 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### Compatibility
+- No internal IntelliJ API is used any more, so the plugin passes the Plugin Verifier. Logger links in the console are no longer underlined on hover
+
 ## [0.16.0]
 
 ### Scheduled Tasks
