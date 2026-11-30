@@ -19,8 +19,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Lets the IDE act inside the application: it republishes a recorded message through the application's own
- * RabbitTemplate / KafkaTemplate, sends new messages written in the IDE, and sets the mocked responses
- * ({@link Mocks}). It listens on the loopback interface only and every call needs the shared token.
+ * RabbitTemplate / KafkaTemplate, sends new messages written in the IDE, runs a {@code @Scheduled} method now
+ * ({@link ScheduledRun}) and sets the mocked responses ({@link Mocks}). It listens on the loopback interface only and every call needs the shared token.
  */
 final class ControlServer {
 
@@ -38,6 +38,7 @@ final class ControlServer {
         this.server.createContext("/replay", this::replay);
         this.server.createContext("/mocks", this::mocks);
         this.server.createContext("/send", this::send);
+        this.server.createContext("/run-scheduled", this::runScheduled);
         this.server.setExecutor(Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "tendril-recorder-control");
             t.setDaemon(true);
@@ -97,6 +98,21 @@ final class ControlServer {
         } catch (Throwable t) {
             Throwable cause = t instanceof java.util.concurrent.ExecutionException && t.getCause() != null ? t.getCause() : t;
             respond(exchange, 500, cause.getClass().getSimpleName() + ": " + cause.getMessage());
+        }
+    }
+
+    /** Runs a {@code @Scheduled} method now; answers how it went (500 with the reason when it failed). */
+    private void runScheduled(HttpExchange exchange) throws IOException {
+        try {
+            if (!authorized(exchange)) {
+                return;
+            }
+            Map<String, String> form = parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(exchange, 200, ScheduledRun.run(context, form));
+        } catch (ScheduledRun.Failed failed) {
+            respond(exchange, 500, failed.getMessage());
+        } catch (Throwable t) {
+            respond(exchange, 500, t.getClass().getSimpleName() + ": " + t.getMessage());
         }
     }
 

@@ -333,4 +333,28 @@ class UiPreviewTest : SpringTestCase() {
         state.serviceUrls.clear()
         state.nameKeyTemplates.clear()
     }
+
+    fun `test render the scheduled tasks window`() {
+        val now = java.time.LocalDateTime.now()
+        fun pointer() = com.intellij.psi.SmartPointerManager.createPointer<com.intellij.psi.PsiElement>(myFixture.addClass("package p; class P${System.nanoTime()} {}"))
+        fun task(cls: String, method: String, vararg schedules: dev.tendril.scheduling.Schedule) =
+            dev.tendril.scheduling.ScheduledMethod("app.jobs.$cls", cls, "app.jobs", method, schedules.toList(), pointer())
+        fun S(kind: String, text: String, next: String?, disabled: Boolean, initial: String?) = dev.tendril.scheduling.Schedule(kind, text, next, disabled, initial)
+        val tasks = listOf(
+            task("CleanupJobs", "purgeExpiredSessions", S("fixedDelay", "every 10 min after each run", null, false, "first after 1 min")),
+            task("CleanupJobs", "archiveOrders", S("cron", "0 0 2 * * *", "tomorrow 02:00", false, null)),
+            task("ReportJobs", "dailyReport", S("cron", "0 30 7 * * MON-FRI", "tomorrow 07:30", false, null)),
+            task("ReportJobs", "legacyExport", S("cron", "disabled", null, true, null)),
+            task("SyncJobs", "pollPayments", S("fixedRate", "every 30 s", null, false, null)),
+        )
+        val live = mapOf(
+            "app.jobs.CleanupJobs.purgeExpiredSessions" to dev.tendril.scheduling.LiveTask(now.plusMinutes(7), now.minusMinutes(3), "SUCCESS", null),
+            "app.jobs.SyncJobs.pollPayments" to dev.tendril.scheduling.LiveTask(now.plusSeconds(12), now.minusSeconds(18), "ERROR", "SocketTimeoutException: Read timed out"),
+        )
+        val panel = dev.tendril.scheduling.ScheduledTasksPanel(project).also { com.intellij.openapi.util.Disposer.register(testRootDisposable, it) }
+        panel.show(tasks, live, "Next and last runs from http://localhost:8080/actuator/scheduledtasks.")
+        panel.descendants().filterIsInstance<javax.swing.JTree>().forEach { com.intellij.util.ui.tree.TreeUtil.expandAll(it) }
+        UiSnapshot.save(panel, "scheduled-tasks", 820, 300)
+        UiSnapshot.save(panel, "scheduled-tasks-narrow", 320, 300)
+    }
 }

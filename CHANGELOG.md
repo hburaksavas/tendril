@@ -4,6 +4,13 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### Scheduled Tasks
+- A Scheduled Tasks window lists every `@Scheduled` method by class, with how often it runs (cron, fixed rate, fixed delay, initial delay, `timeUnit`, placeholders resolved for the chosen profile) and its next run; `cron = "-"` shows as disabled and repeated `@Scheduled` annotations are all read
+- While the application runs, the next and last run come from Actuator `/scheduledtasks`; a failed last run is shown in red and its exception appears below the list when the task is selected
+- Run Now (toolbar, right-click in the window, or Run Scheduled Task Now in the editor) runs the method at once inside the application through the recorder, on its own thread and through the task Spring registered for it, so proxies and `@Transactional` apply. A disabled task is called on its bean. The result, the duration or the exception, appears as a notification
+- New inspection: `@Scheduled` with no `@EnableScheduling` anywhere (directly or through a meta-annotation), with a quick fix that adds it to the `@SpringBootApplication` class
+- The `@Scheduled` inlay hint now respects `timeUnit` (`fixedDelay = 1, timeUnit = HOURS` showed as 1 ms) and shows a method that only has an initial delay
+
 ## [0.15.1]
 
 ### API Docs

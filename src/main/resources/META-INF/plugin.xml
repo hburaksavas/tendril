@@ -116,6 +116,11 @@
                     factoryClass="dev.tendril.actuator.ActuatorToolWindowFactory"/>
         <toolWindow id="Batch Jobs" anchor="right" icon="/icons/batchJobs.svg"
                     factoryClass="dev.tendril.batch.BatchJobsToolWindowFactory"/>
+        <toolWindow id="Scheduled Tasks" anchor="right" icon="/icons/scheduledTasks.svg"
+                    factoryClass="dev.tendril.scheduling.ScheduledTasksToolWindowFactory"/>
+        <localInspection language="UAST" groupName="Tendril" enabledByDefault="true" level="WARNING"
+                         shortName="TendrilSchedulingNotEnabled" displayName="@Scheduled without @EnableScheduling"
+                         implementationClass="dev.tendril.scheduling.SchedulingNotEnabledInspection"/>
 
         <!-- "APPLICATION FAILED TO START" in the Run console: links to the bean, key, file or port, with fixes -->
         <consoleFilterProvider implementation="dev.tendril.startup.StartupFailureFilterProvider"/>
@@ -191,6 +196,11 @@
         <action id="Tendril.SendTestMessage" class="dev.tendril.messaging.SendTestMessageAction"
                 text="Send Test Message" description="Send a message to this listener's topic or queue through the running application">
             <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Tendril.MockResponse"/>
+        </action>
+        <action id="Tendril.RunScheduledNow" class="dev.tendril.scheduling.RunScheduledNowAction"
+                text="Run Scheduled Task Now" description="Run this @Scheduled method now in the running application (needs the recorder)"
+                icon="AllIcons.Actions.Execute">
+            <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Tendril.SendTestMessage"/>
         </action>
     </actions>
 </idea-plugin>

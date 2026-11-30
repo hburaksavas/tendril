@@ -172,6 +172,16 @@ class RecorderServer : Disposable {
         post(port, "/send", form)
     }
 
+    /**
+     * Runs the `@Scheduled` method [method] of [className] (its JVM name) now, inside the running application.
+     * Answers how it went ("Finished in 12 ms"); a failure of the method comes back as the error. Blocks: call off the EDT.
+     */
+    fun runScheduled(project: Project, className: String, method: String): Result<String> = runCatching {
+        val port = RecordingStore.getInstance(project).controlPort
+        check(port > 0 && RecorderAgent.isConnected(project)) { "The application is not connected. Start it with the recorder first." }
+        post(port, "/run-scheduled", listOf("class" to className, "method" to method))
+    }
+
     private fun post(port: Int, path: String, form: List<Pair<String, String>>): String {
         val body = form.joinToString("&") { (k, v) ->
             URLEncoder.encode(k, StandardCharsets.UTF_8) + "=" + URLEncoder.encode(v, StandardCharsets.UTF_8)

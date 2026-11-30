@@ -111,7 +111,8 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 ## Phase 10 — Beans and code analysis
 - [ ] Dependency graph from a controller through services and repositories to Feign clients (replaces the switched-off Spring Beans window; joins the service-method tree of Phase 7)
 - [ ] Self-invocation inspection for `@Async` and `@Cacheable` (as for `@Transactional`)
-- [ ] Inspections: `@Scheduled` without `@EnableScheduling`, `@ConfigurationProperties` class that is neither enabled nor scanned
+- [x] Inspection: `@Scheduled` without `@EnableScheduling` (quick fix on the `@SpringBootApplication` class)
+- [ ] Inspection: `@ConfigurationProperties` class that is neither enabled nor scanned
 - [ ] Conditions and profiles: an inlay on `@ConditionalOnProperty`, `@Profile` and `@ConditionalOnMissingBean` saying whether the bean is active for the chosen profile and why (`feature.x.enabled=false`); inactive beans are greyed out
 - [ ] Spring Modulith: inspection for dependencies that cross module boundaries
 - [ ] Spring events: gutter navigation both ways between `publishEvent(...)` and `@EventListener` / `@TransactionalEventListener` by event type; inspection for an event type no listener receives
@@ -160,7 +161,7 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [ ] SpEL in `@PreAuthorize`, `@Cacheable(key = ...)`, `@Value("#{...}")` and `@ConditionalOnExpression`: completion of method parameters and bean names, unknown parameter inspection (reuses the `@Query` parameter binding)
 
 ## Phase 15 — Running application, deeper
-- [ ] Scheduled Tasks window: every `@Scheduled` method with its next run and Actuator `/scheduledtasks` data; "Run now" through the recorder agent
+- [x] Scheduled Tasks window: every `@Scheduled` method with its next run and Actuator `/scheduledtasks` data; "Run now" through the recorder agent
 - [ ] Pending migrations: Actuator `/flyway` / `/liquibase` compared with the migration files of the project; files not yet applied get a gutter icon
 - [ ] Actuator Caches tab: cache names, evict with one click, navigation to `@Cacheable` usages
 

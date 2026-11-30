@@ -13,6 +13,7 @@ import com.intellij.psi.PsiFile
 import dev.tendril.beans.SpringNames
 import dev.tendril.feign.FeignResolver
 import dev.tendril.feign.FeignScanner
+import dev.tendril.scheduling.ScheduleReader
 import org.jetbrains.uast.UAnnotation
 import org.jetbrains.uast.evaluateString
 import org.jetbrains.uast.getContainingUClass
@@ -97,38 +98,19 @@ class ScheduledHints : SpringAnnotationHints() {
 
     override fun hint(annotation: UAnnotation): String? {
         val project = annotation.sourcePsi?.project ?: return null
-        fun text(name: String): String? = annotation.findAttributeValue(name)?.evaluateString()?.takeIf { it.isNotBlank() }
-        fun resolved(value: String) = FeignResolver.substitute(project, value, FeignResolver.selectedProfile(project))
-            .takeIf { it.second.isEmpty() }?.first
-
-        text("cron")?.let { cron ->
-            val value = resolved(cron) ?: return null
-            if (value == "-") return "disabled"
-            val zone = text("zone")?.let { runCatching { java.time.ZoneId.of(it) }.getOrNull() } ?: java.time.ZoneId.systemDefault()
-            return CronSchedule.nextRun(value, zone)?.let { "next: $it" }
+        val schedule = ScheduleReader.read(annotation, project) ?: return null
+        return when {
+            schedule.disabled -> "disabled"
+            schedule.kind == "cron" -> schedule.next?.let { "next: $it" }
+            else -> schedule.text
         }
-        for ((number, string, label) in listOf(
-            Triple("fixedRate", "fixedRateString", "every"), Triple("fixedDelay", "fixedDelayString", "every"),
-        )) {
-            val millis = (annotation.findAttributeValue(number)?.evaluate() as? Number)?.toLong()?.takeIf { it > 0 }
-                ?: text(string)?.let { resolved(it) }?.let(::parseDuration)
-                ?: continue
-            return label + " " + formatMillis(millis) + if (number == "fixedDelay") " after each run" else ""
-        }
-        return null
     }
 
     companion object {
         /** Spring accepts plain milliseconds or an ISO-8601 duration (`PT30S`) in the `...String` attributes. */
-        fun parseDuration(text: String): Long? =
-            text.trim().toLongOrNull() ?: runCatching { java.time.Duration.parse(text.trim()).toMillis() }.getOrNull()
+        fun parseDuration(text: String): Long? = ScheduleReader.parseDuration(text)
 
-        fun formatMillis(millis: Long): String = when {
-            millis % 3_600_000 == 0L -> "${millis / 3_600_000} h"
-            millis % 60_000 == 0L -> "${millis / 60_000} min"
-            millis % 1000 == 0L -> "${millis / 1000} s"
-            else -> "$millis ms"
-        }
+        fun formatMillis(millis: Long): String = ScheduleReader.formatMillis(millis)
     }
 }
 
