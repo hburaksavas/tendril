@@ -77,7 +77,6 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 ## Kotlin support (measured by KotlinSupportProbe, see build/kotlin-support.txt)
 - [x] Works from Kotlin sources: endpoint scanner and request text, Feign scanner and address resolver, @ConfigurationProperties (data classes, shorthand), @Value on constructor parameters, bean model (stereotypes, @Bean functions, constructor and lateinit field injection), yml to Kotlin navigation
 - [x] Inspections (bean, required property, unresolved key), bean/config/Feign gutter icons, Ctrl+Click from a placeholder or a Feign service name, and placeholder completion run on UAST / Kotlin PSI, so they work in Kotlin files too (KotlinSupportProbe asserts all 25 checks)
-- [ ] Kotlin quick fixes (annotate as @Component, convert to constructor injection) are only offered in Java files. Feasible; skipped for now
 
 ## Quality (alongside every phase)
 - [x] Automated tests: unit tests, light fixture tests (scanners, Feign resolver, navigation, inspections) and recorder tests (121 so far; completion and gutter markers are not covered yet)
@@ -89,7 +88,6 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [ ] Compare two recordings of the same endpoint side by side: response body, duration, SQL counts, Feign calls (before/after a change)
 - [x] Generate a `MockMvc` test from a recording (Feign calls as `@MockitoBean` stubs, recorded response as assertions), Java or Kotlin
 - [ ] The same for WebFlux (`WebTestClient`), and appending to an existing test class instead of a new one
-- [ ] Export and import recordings (`.http` or HAR) to share them and replay them elsewhere
 - [x] Fault injection for outgoing calls, through mocks: a chosen status, `delayMs`, or `fault` (`timeout`, `refused`), to exercise retry, circuit breaker and fallback code without touching the other service
 - [ ] Endpoints with no test: an Endpoints filter for mappings whose URL appears in no `MockMvc` / `WebTestClient` / `@WebMvcTest` test
 - [ ] Across services: when both sides run the recorder, the agent adds a header to outgoing calls; a Feign recording opens the incoming recording it caused in the other service, giving one timeline over several services
@@ -101,8 +99,6 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [ ] Config Explorer window: the effective value of every key for a profile and the file it comes from (`application.yml`, `application-dev.yml`, a profile-group member)
 - [ ] Inspection: a key in a config file that no code reads and no metadata knows (the reverse of the unknown-key warning)
 - [ ] `@Value` inlay hint mentions the environment variable that would override the key (`SERVER_PORT`)
-- [ ] Deprecated keys from the metadata `deprecation` entries, with a quick fix to the replacement key (Boot 2 → 3 migration)
-- [ ] Inspection: a password, secret or token written as plain text in a config file, with a quick fix to `${ENV_VAR}`
 - [ ] One profile chooser in the status bar, used by inlays, addresses, conditions and the Config Explorer (instead of a chooser per window)
 - [ ] Environment variables in Kubernetes manifests, Helm values and `docker-compose.yml` (`SPRING_DATASOURCE_URL`): Ctrl+Click to the key, warning for a name that matches no key
 - [ ] `spring.config.import` (`optional:file:`, `configtree:`, `classpath:`): imported files join the config model
@@ -110,14 +106,12 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 
 ## Phase 10 — Beans and code analysis
 - [ ] Dependency graph from a controller through services and repositories to Feign clients (replaces the switched-off Spring Beans window; joins the service-method tree of Phase 7)
-- [ ] Self-invocation inspection for `@Async` and `@Cacheable` (as for `@Transactional`)
 - [x] Inspection: `@Scheduled` without `@EnableScheduling` (quick fix on the `@SpringBootApplication` class)
 - [ ] Inspection: `@ConfigurationProperties` class that is neither enabled nor scanned
 - [ ] Conditions and profiles: an inlay on `@ConditionalOnProperty`, `@Profile` and `@ConditionalOnMissingBean` saying whether the bean is active for the chosen profile and why (`feature.x.enabled=false`); inactive beans are greyed out
 - [ ] Spring Modulith: inspection for dependencies that cross module boundaries
 - [ ] Spring events: gutter navigation both ways between `publishEvent(...)` and `@EventListener` / `@TransactionalEventListener` by event type; inspection for an event type no listener receives
 - [ ] Inspections: `@RequestBody` whose class has constraint annotations but no `@Valid` / `@Validated`; `@Async` method returning something other than `void` or a `Future`; private `@EventListener` method
-- (Kotlin quick fixes: see Kotlin support)
 
 ## Phase 11 — Messaging and contracts
 - [x] Send Test Message to a `@KafkaListener` / `@RabbitListener` through the running application (sample payload from the parameter type, destination from the annotation and config)
@@ -163,7 +157,6 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 ## Phase 15 — Running application, deeper
 - [x] Scheduled Tasks window: every `@Scheduled` method with its next run and Actuator `/scheduledtasks` data; "Run now" through the recorder agent
 - [ ] Pending migrations: Actuator `/flyway` / `/liquibase` compared with the migration files of the project; files not yet applied get a gutter icon
-- [ ] Actuator Caches tab: cache names, evict with one click, navigation to `@Cacheable` usages
 
 ## Last
 - [ ] Spring Initializr project wizard (feasible; deliberately postponed, skipped for now)
