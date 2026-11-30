@@ -4,6 +4,8 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.16.0]
+
 ### Scheduled Tasks
 - A Scheduled Tasks window lists every `@Scheduled` method by class, with how often it runs (cron, fixed rate, fixed delay, initial delay, `timeUnit`, placeholders resolved for the chosen profile) and its next run; `cron = "-"` shows as disabled and repeated `@Scheduled` annotations are all read
 - While the application runs, the next and last run come from Actuator `/scheduledtasks`; a failed last run is shown in red and its exception appears below the list when the task is selected
