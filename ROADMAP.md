@@ -149,6 +149,7 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [ ] Inspection: two Flyway migrations with the same version (common after a merge) or out-of-order versions
 - [ ] Recordings: from a SQL template to the repository method that ran it; N+1 → `JOIN FETCH` / `@EntityGraph` quick fix
 - [ ] Run in App: run a `@Query` (or a JPQL scratch) in the running application through the recorder agent and its `EntityManager`; parameters asked for, result shown as a table, read-only by default
+- [ ] SQL console through the application's `DataSource`: tables, columns and indexes of the schema, native SQL run with results as a table, read-only by default
 
 ## Phase 13 — Startup diagnostics
 - [x] Startup failure analyzer: the "APPLICATION FAILED TO START" report in the Run console links to the bean, config key or port it is about, with a quick fix where one exists (missing bean, property that does not bind, port in use)
