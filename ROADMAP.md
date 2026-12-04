@@ -164,6 +164,7 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [ ] Resilience4j: navigation and completion between `@CircuitBreaker` / `@Retry` / `@RateLimiter` names and `resilience4j.*` config instances; a tab with each circuit breaker's state (CLOSED / OPEN / HALF_OPEN) and counters from Actuator
 - [ ] Invoke in App: call a public method of any bean in the running application from the gutter, arguments as JSON built from the parameter types, the returned value shown ("Run now" for every bean)
 - [ ] Fault injection: make a chosen Feign client, repository or bean method slow, fail with a status or exception, or time out in the running application, to try retries and circuit breakers; switched off with one action and on restart
+- [ ] Redis browser through the application's `RedisTemplate`: search keys, see values (strings, hashes, lists, sets) and TTLs, edit and delete
 
 ## Last
 - [ ] Spring Initializr project wizard (feasible; deliberately postponed, skipped for now)
