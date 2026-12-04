@@ -103,6 +103,7 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [ ] Environment variables in Kubernetes manifests, Helm values and `docker-compose.yml` (`SPRING_DATASOURCE_URL`): Ctrl+Click to the key, warning for a name that matches no key
 - [ ] `spring.config.import` (`optional:file:`, `configtree:`, `classpath:`): imported files join the config model
 - [ ] Quick fix "Document this key": adds a custom `@Value` key with description and default to `additional-spring-configuration-metadata.json`
+- [ ] Messages: completion and navigation both ways for `MessageSource` keys (`getMessage("key")`, `{key}` in constraint messages, Thymeleaf `#{key}`) across `messages*.properties`; inspection for a key missing in one locale or used by no code
 
 ## Phase 10 — Beans and code analysis
 - [ ] Dependency graph from a controller through services and repositories to Feign clients (replaces the switched-off Spring Beans window; joins the service-method tree of Phase 7)
@@ -145,6 +146,7 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [ ] Native SQL against `@Table` / `@Column` and Flyway / Liquibase migrations
 - [ ] Inspection: two Flyway migrations with the same version (common after a merge) or out-of-order versions
 - [ ] Recordings: from a SQL template to the repository method that ran it; N+1 → `JOIN FETCH` / `@EntityGraph` quick fix
+- [ ] Run in App: run a `@Query` (or a JPQL scratch) in the running application through the recorder agent and its `EntityManager`; parameters asked for, result shown as a table, read-only by default
 
 ## Phase 13 — Startup diagnostics
 - [x] Startup failure analyzer: the "APPLICATION FAILED TO START" report in the Run console links to the bean, config key or port it is about, with a quick fix where one exists (missing bean, property that does not bind, port in use)
@@ -157,6 +159,7 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 ## Phase 15 — Running application, deeper
 - [x] Scheduled Tasks window: every `@Scheduled` method with its next run and Actuator `/scheduledtasks` data; "Run now" through the recorder agent
 - [ ] Pending migrations: Actuator `/flyway` / `/liquibase` compared with the migration files of the project; files not yet applied get a gutter icon
+- [ ] Resilience4j: navigation and completion between `@CircuitBreaker` / `@Retry` / `@RateLimiter` names and `resilience4j.*` config instances; a tab with each circuit breaker's state (CLOSED / OPEN / HALF_OPEN) and counters from Actuator
 
 ## Last
 - [ ] Spring Initializr project wizard (feasible; deliberately postponed, skipped for now)
