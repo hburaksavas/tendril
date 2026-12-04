@@ -93,6 +93,8 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [ ] Across services: when both sides run the recorder, the agent adds a header to outgoing calls; a Feign recording opens the incoming recording it caused in the other service, giving one timeline over several services
 - [ ] Logs tab: the log lines written while serving a request (matched by MDC or trace id)
 - [ ] Transaction boundaries on the timeline: which method opened a transaction, commit or rollback, and which SQL ran inside it
+- [ ] Replay without side effects: run a replayed request inside one transaction that is rolled back at the end, so the same request can be replayed again and again without changing data
+- [ ] CPU time and allocated memory per request (thread CPU time and allocated bytes) in each incoming recording; a view sorting endpoints by cost
 - (Feign recordings served as stubs: see Phase 7)
 
 ## Phase 9 — Configuration, deeper
@@ -160,6 +162,8 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [x] Scheduled Tasks window: every `@Scheduled` method with its next run and Actuator `/scheduledtasks` data; "Run now" through the recorder agent
 - [ ] Pending migrations: Actuator `/flyway` / `/liquibase` compared with the migration files of the project; files not yet applied get a gutter icon
 - [ ] Resilience4j: navigation and completion between `@CircuitBreaker` / `@Retry` / `@RateLimiter` names and `resilience4j.*` config instances; a tab with each circuit breaker's state (CLOSED / OPEN / HALF_OPEN) and counters from Actuator
+- [ ] Invoke in App: call a public method of any bean in the running application from the gutter, arguments as JSON built from the parameter types, the returned value shown ("Run now" for every bean)
+- [ ] Fault injection: make a chosen Feign client, repository or bean method slow, fail with a status or exception, or time out in the running application, to try retries and circuit breakers; switched off with one action and on restart
 
 ## Last
 - [ ] Spring Initializr project wizard (feasible; deliberately postponed, skipped for now)
