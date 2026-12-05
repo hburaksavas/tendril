@@ -12,6 +12,13 @@ All notable changes to Tendril. The section of the version being built becomes t
 - New inspection: a custom key (one the unknown-key warning was told to ignore) that no code reads any more, with a fix that removes it
 - A key read with `env.getProperty("…")`, `@ConditionalOnProperty`, a `${…}` placeholder in another value or into a map field no longer counts as unknown
 
+### App Data
+
+- New App Data tool window (SQL, JPQL and Redis tabs) that works through the running application's recorder agent.
+- SQL: the schema of the application's `DataSource` (tables, views, columns, indexes), native SQL with `:name` and `?` parameters, results as a table. Read-only by default: only queries run, on a read-only connection that is rolled back; Allow Writes asks before each change.
+- Run Query in App: right-click a repository method with `@Query` to run it in the application (JPQL through its `EntityManager`, native queries through SQL); parameters are asked for, `#{#entityName}` is filled in. JPQL results show entities by attribute, with associations as `Type#id` and unloaded collections marked.
+- Redis: search keys by pattern (SCAN), see strings, hashes, lists, sets and sorted sets with their TTLs; values that are not text are read with the application's own serializers. Edit strings and hash fields, set or remove TTLs, delete keys.
+
 ### Messages
 - `MessageSource` keys: completion and Ctrl+Click to every locale for `getMessage("…")`, `new DefaultMessageSourceResolvable("…")`, `{key}` in constraint messages and Thymeleaf `#{key}`; a gutter icon on a key in `messages*.properties` lists the code and templates that use it. Bundles come from `spring.messages.basename` (`messages` by default) and `ValidationMessages`
 - New inspections: a key that another locale of the bundle lacks, a key nothing uses (keys built from a prefix such as `"status." + code` and Spring's own codes such as `NotNull.user.name` count as used), and a key in code that no bundle defines

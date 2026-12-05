@@ -182,12 +182,22 @@ class RecorderServer : Disposable {
         post(port, "/run-scheduled", listOf("class" to className, "method" to method))
     }
 
-    private fun post(port: Int, path: String, form: List<Pair<String, String>>): String {
+    /**
+     * Calls the control endpoint [path] of the running application and answers its body (JSON for the data consoles);
+     * an error the application reports comes back as the failure. Blocks: call off the EDT.
+     */
+    fun call(project: Project, path: String, form: List<Pair<String, String>>, timeoutSeconds: Long = 60): Result<String> = runCatching {
+        val port = RecordingStore.getInstance(project).controlPort
+        check(port > 0 && RecorderAgent.isConnected(project)) { "The application is not connected. Start it with the recorder first." }
+        post(port, path, form, timeoutSeconds)
+    }
+
+    private fun post(port: Int, path: String, form: List<Pair<String, String>>, timeoutSeconds: Long = 20): String {
         val body = form.joinToString("&") { (k, v) ->
             URLEncoder.encode(k, StandardCharsets.UTF_8) + "=" + URLEncoder.encode(v, StandardCharsets.UTF_8)
         }
         val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path"))
-            .timeout(Duration.ofSeconds(20))
+            .timeout(Duration.ofSeconds(timeoutSeconds))
             .header("Content-Type", "application/x-www-form-urlencoded")
             .header("X-Tendril-Token", RecorderSettings.getInstance().token)
             .POST(HttpRequest.BodyPublishers.ofString(body)).build()

@@ -157,6 +157,9 @@
                     factoryClass="dev.tendril.batch.BatchJobsToolWindowFactory"/>
         <toolWindow id="Scheduled Tasks" anchor="right" icon="/icons/scheduledTasks.svg"
                     factoryClass="dev.tendril.scheduling.ScheduledTasksToolWindowFactory"/>
+        <!-- the running application's database and Redis, through its own DataSource, EntityManager and RedisConnectionFactory -->
+        <toolWindow id="App Data" anchor="bottom" icon="/icons/appData.svg"
+                    factoryClass="dev.tendril.appdata.AppDataToolWindowFactory"/>
         <localInspection language="UAST" groupName="Tendril" enabledByDefault="true" level="WARNING"
                          shortName="TendrilSchedulingNotEnabled" displayName="@Scheduled without @EnableScheduling"
                          implementationClass="dev.tendril.scheduling.SchedulingNotEnabledInspection"/>
@@ -240,6 +243,11 @@
                 text="Run Scheduled Task Now" description="Run this @Scheduled method now in the running application (needs the recorder)"
                 icon="AllIcons.Actions.Execute">
             <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Tendril.SendTestMessage"/>
+        </action>
+        <action id="Tendril.RunQueryInApp" class="dev.tendril.appdata.RunQueryInAppAction"
+                text="Run Query in App" description="Run this @Query in the running application through its EntityManager (needs the recorder; read-only unless writes are allowed)"
+                icon="AllIcons.Actions.Execute">
+            <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Tendril.RunScheduledNow"/>
         </action>
     </actions>
 </idea-plugin>

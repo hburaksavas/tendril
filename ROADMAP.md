@@ -148,8 +148,8 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [ ] Native SQL against `@Table` / `@Column` and Flyway / Liquibase migrations
 - [ ] Inspection: two Flyway migrations with the same version (common after a merge) or out-of-order versions
 - [ ] Recordings: from a SQL template to the repository method that ran it; N+1 → `JOIN FETCH` / `@EntityGraph` quick fix
-- [ ] Run in App: run a `@Query` (or a JPQL scratch) in the running application through the recorder agent and its `EntityManager`; parameters asked for, result shown as a table, read-only by default
-- [ ] SQL console through the application's `DataSource`: tables, columns and indexes of the schema, native SQL run with results as a table, read-only by default
+- [x] Run in App: run a `@Query` (or a JPQL scratch) in the running application through the recorder agent and its `EntityManager`; parameters asked for, result shown as a table, read-only by default
+- [x] SQL console through the application's `DataSource`: tables, columns and indexes of the schema, native SQL run with results as a table, read-only by default
 
 ## Phase 13 — Startup diagnostics
 - [x] Startup failure analyzer: the "APPLICATION FAILED TO START" report in the Run console links to the bean, config key or port it is about, with a quick fix where one exists (missing bean, property that does not bind, port in use)
@@ -165,7 +165,7 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [ ] Resilience4j: navigation and completion between `@CircuitBreaker` / `@Retry` / `@RateLimiter` names and `resilience4j.*` config instances; a tab with each circuit breaker's state (CLOSED / OPEN / HALF_OPEN) and counters from Actuator
 - [ ] Invoke in App: call a public method of any bean in the running application from the gutter, arguments as JSON built from the parameter types, the returned value shown ("Run now" for every bean)
 - [ ] Fault injection: make a chosen Feign client, repository or bean method slow, fail with a status or exception, or time out in the running application, to try retries and circuit breakers; switched off with one action and on restart
-- [ ] Redis browser through the application's `RedisTemplate`: search keys, see values (strings, hashes, lists, sets) and TTLs, edit and delete
+- [x] Redis browser through the application's `RedisTemplate`: search keys, see values (strings, hashes, lists, sets) and TTLs, edit and delete
 
 ## Last
 - [ ] Spring Initializr project wizard (feasible; deliberately postponed, skipped for now)

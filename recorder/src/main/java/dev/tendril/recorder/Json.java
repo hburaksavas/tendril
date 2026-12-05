@@ -37,6 +37,26 @@ final class Json {
         return this;
     }
 
+    /** Inserts already-written JSON (an array or object) under [key]. */
+    Json raw(String key, String json) {
+        key(key).append(json);
+        return this;
+    }
+
+    /** ["a", null, "b"]: strings, with null kept as JSON null. */
+    static String strings(List<String> values) {
+        var out = new java.util.StringJoiner(",", "[", "]");
+        values.forEach(v -> out.add(v == null ? "null" : quote(v)));
+        return out.toString();
+    }
+
+    /** [[...], [...]]: rows of strings. */
+    static String rows(List<List<String>> rows) {
+        var out = new java.util.StringJoiner(",", "[", "]");
+        rows.forEach(r -> out.add(strings(r)));
+        return out.toString();
+    }
+
     void objects(String key, List<Json> objects) {
         var values = new java.util.StringJoiner(",", "[", "]");
         objects.forEach(object -> values.add(object.build()));

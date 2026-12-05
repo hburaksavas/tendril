@@ -20,7 +20,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * Lets the IDE act inside the application: it republishes a recorded message through the application's own
  * RabbitTemplate / KafkaTemplate, sends new messages written in the IDE, runs a {@code @Scheduled} method now
- * ({@link ScheduledRun}) and sets the mocked responses ({@link Mocks}). It listens on the loopback interface only and every call needs the shared token.
+ * ({@link ScheduledRun}), sets the mocked responses ({@link Mocks}), and queries the
+ * application's database ({@link SqlConsole}, {@link JpqlConsole}) and Redis ({@link RedisBrowser}). It listens on the loopback interface only and every call needs the shared token.
  */
 final class ControlServer {
 
@@ -39,6 +40,10 @@ final class ControlServer {
         this.server.createContext("/mocks", this::mocks);
         this.server.createContext("/send", this::send);
         this.server.createContext("/run-scheduled", this::runScheduled);
+        this.server.createContext("/sql", exchange -> answer(exchange, "a JDBC DataSource", form -> SqlConsole.run(context, form)));
+        this.server.createContext("/schema", exchange -> answer(exchange, "a JDBC DataSource", form -> SqlConsole.schema(context, form)));
+        this.server.createContext("/jpql", exchange -> answer(exchange, "JPA", form -> JpqlConsole.run(context, form)));
+        this.server.createContext("/redis", exchange -> answer(exchange, "Spring Data Redis", form -> RedisBrowser.handle(context, form)));
         this.server.setExecutor(Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "tendril-recorder-control");
             t.setDaemon(true);
@@ -98,6 +103,33 @@ final class ControlServer {
         } catch (Throwable t) {
             Throwable cause = t instanceof java.util.concurrent.ExecutionException && t.getCause() != null ? t.getCause() : t;
             respond(exchange, 500, cause.getClass().getSimpleName() + ": " + cause.getMessage());
+        }
+    }
+
+    interface Handler {
+        String handle(Map<String, String> form) throws Exception;
+    }
+
+    /**
+     * Runs [handler] on the form and answers its JSON; a failure answers 500 with the reason. [library] names what the
+     * application lacks when a class of it is missing.
+     */
+    private static void answer(HttpExchange exchange, String library, Handler handler) throws IOException {
+        try {
+            if (!authorized(exchange)) {
+                return;
+            }
+            Map<String, String> form = parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(exchange, 200, handler.handle(form));
+        } catch (NoClassDefFoundError e) {
+            respond(exchange, 500, "The application does not use " + library);
+        } catch (Throwable t) {
+            Throwable cause = t;
+            while (cause.getCause() != null && cause.getCause() != cause
+                    && (cause instanceof java.lang.reflect.UndeclaredThrowableException || cause.getMessage() == null)) {
+                cause = cause.getCause();
+            }
+            respond(exchange, 500, cause.getClass().getSimpleName() + (cause.getMessage() == null ? "" : ": " + cause.getMessage()));
         }
     }
 
