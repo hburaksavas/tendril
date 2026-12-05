@@ -27,8 +27,20 @@ object ConfigProfiles {
     )
     private val DOCUMENT_PROFILE_KEYS = setOf("spring.config.activate.onprofile", "spring.profiles")
 
-    /** Profile that [element]'s config section is limited to, or null for the default (always active) section. */
+    /**
+     * Profile that [element]'s config section is limited to, or null for the default (always active) section. A file
+     * that `spring.config.import` brings in belongs to the profile of the file or document that imports it.
+     */
     fun profileOf(element: PsiElement): String? {
+        ownProfileOf(element)?.let { return it }
+        val file = element.containingFile ?: return null
+        if (PROFILE_FILE.matches(file.name) || SpringFiles.isAppConfig(file.name)) return null
+        val vf = file.originalFile.virtualFile ?: return null
+        return ConfigImports.of(file.project).profileOf(vf).second
+    }
+
+    /** The profile [element]'s own file name or YAML document gives, without looking at what imports the file. */
+    internal fun ownProfileOf(element: PsiElement): String? {
         val fileName = element.containingFile?.name ?: return null
         PROFILE_FILE.matchEntire(fileName)?.let { return it.groupValues[1] }
 
@@ -55,6 +67,7 @@ object ConfigProfiles {
             is YAMLKeyValue -> (element.value as? YAMLSequence)?.items?.mapNotNull { it.value?.text }
                 ?: listOf(element.valueText)
             is Property -> listOf(element.unescapedValue.orEmpty())
+            is com.intellij.psi.PsiFile -> listOf(element.text.trim()) // a file of a config tree
             else -> emptyList()
         }
         return raw.flatMap { it.split(',') }.map { unwrapDefault(it.trim().trim('"', '\'')) }.filter { it.isNotEmpty() }
@@ -122,6 +135,8 @@ object ConfigProfiles {
         for (file in SpringFiles.appConfigFiles(project)) {
             PROFILE_FILE.matchEntire(file.name)?.let { result += it.groupValues[1] }
         }
+        val imports = ConfigImports.of(project)
+        (imports.files.values + imports.trees.values).filterNotNullTo(result)
         for (key in DOCUMENT_PROFILE_KEYS) {
             for (e in ConfigNavigation.allConfigElements(project, key)) {
                 val value = (e as? YAMLKeyValue)?.valueText ?: continue

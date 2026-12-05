@@ -99,13 +99,13 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 
 ## Phase 9 — Configuration, deeper
 - [ ] Config Explorer window: the effective value of every key for a profile and the file it comes from (`application.yml`, `application-dev.yml`, a profile-group member)
-- [ ] Inspection: a key in a config file that no code reads and no metadata knows (the reverse of the unknown-key warning)
-- [ ] `@Value` inlay hint mentions the environment variable that would override the key (`SERVER_PORT`)
-- [ ] One profile chooser in the status bar, used by inlays, addresses, conditions and the Config Explorer (instead of a chooser per window)
-- [ ] Environment variables in Kubernetes manifests, Helm values and `docker-compose.yml` (`SPRING_DATASOURCE_URL`): Ctrl+Click to the key, warning for a name that matches no key
-- [ ] `spring.config.import` (`optional:file:`, `configtree:`, `classpath:`): imported files join the config model
-- [ ] Quick fix "Document this key": adds a custom `@Value` key with description and default to `additional-spring-configuration-metadata.json`
-- [ ] Messages: completion and navigation both ways for `MessageSource` keys (`getMessage("key")`, `{key}` in constraint messages, Thymeleaf `#{key}`) across `messages*.properties`; inspection for a key missing in one locale or used by no code
+- [x] Inspection: a key in a config file that no code reads and no metadata knows (the reverse of the unknown-key warning)
+- [x] `@Value` inlay hint mentions the environment variable that would override the key (`SERVER_PORT`)
+- [x] One profile chooser in the status bar, used by inlays, addresses, conditions and the Config Explorer (instead of a chooser per window)
+- [x] Environment variables in Kubernetes manifests, Helm values and `docker-compose.yml` (`SPRING_DATASOURCE_URL`): Ctrl+Click to the key, warning for a name that matches no key
+- [x] `spring.config.import` (`optional:file:`, `configtree:`, `classpath:`): imported files join the config model
+- [x] Quick fix "Document this key": adds a custom `@Value` key with description and default to `additional-spring-configuration-metadata.json`
+- [x] Messages: completion and navigation both ways for `MessageSource` keys (`getMessage("key")`, `{key}` in constraint messages, Thymeleaf `#{key}`) across `messages*.properties`; inspection for a key missing in one locale or used by no code
 
 ## Phase 10 — Beans and code analysis
 - [ ] Dependency graph from a controller through services and repositories to Feign clients (replaces the switched-off Spring Beans window; joins the service-method tree of Phase 7)

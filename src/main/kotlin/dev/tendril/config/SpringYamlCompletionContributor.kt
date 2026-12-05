@@ -25,7 +25,7 @@ class SpringYamlCompletionContributor : CompletionContributor() {
                     result: CompletionResultSet,
                 ) {
                     val file = parameters.originalFile
-                    if (!SpringFiles.isAppConfig(file.name) || file.name.endsWith(".properties")) return
+                    if (file.name.endsWith(".properties") || !SpringFiles.isConfigFile(file)) return
                     val module = ModuleUtilCore.findModuleForPsiElement(file) ?: return
 
                     val doc = parameters.editor.document

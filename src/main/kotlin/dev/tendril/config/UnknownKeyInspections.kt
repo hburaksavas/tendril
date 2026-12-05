@@ -22,12 +22,14 @@ private fun report(holder: ProblemsHolder, at: PsiElement, key: String) {
     // keys the project's own code reads (e.g. the address of a Feign client by service name)
     val norm = MetadataIndex.normalize(key)
     if (ConfigMetadata.ownScan(module.project).byKey.keys.any { it == norm || it.startsWith("$norm.") }) return
+    // read some other way: env.getProperty("..."), @ConditionalOnProperty, ${...} in another value, a map field
+    if (ConfigUsages.isRead(module.project, key)) return
 
     holder.registerProblem(
         at,
-        "Unknown Spring Boot property '$key' (a custom property? Use Alt+Enter to ignore it)",
+        "Unknown Spring Boot property '$key' (a custom property? Use Alt+Enter to ignore or document it)",
         ProblemHighlightType.WEAK_WARNING,
-        *ignoreFixes(key),
+        *ignoreFixes(key), DocumentConfigKeyFix(key),
     )
 }
 
@@ -64,7 +66,7 @@ class UnknownPropertiesKeyInspection : LocalInspectionTool() {
         object : PsiElementVisitor() {
             override fun visitElement(element: PsiElement) {
                 if (element !is Property) return
-                if (!SpringFiles.isAppConfig(element.containingFile.name)) return
+                if (!SpringFiles.isConfigFile(element.containingFile)) return
                 val key = element.unescapedKey ?: return
                 val keyElement = element.firstChild ?: return
                 report(holder, keyElement, key)
@@ -78,7 +80,7 @@ class UnknownYamlKeyInspection : LocalInspectionTool() {
         object : PsiElementVisitor() {
             override fun visitElement(element: PsiElement) {
                 if (element !is YAMLKeyValue) return
-                if (!SpringFiles.isAppConfig(element.containingFile.name)) return
+                if (!SpringFiles.isConfigFile(element.containingFile)) return
                 val keyElement = element.key ?: return
 
                 val segments = ArrayDeque<String>()

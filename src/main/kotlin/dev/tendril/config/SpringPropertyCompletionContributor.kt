@@ -21,7 +21,7 @@ class SpringPropertyCompletionContributor : CompletionContributor() {
                     result: CompletionResultSet,
                 ) {
                     val file = parameters.originalFile
-                    if (!SpringFiles.isAppConfig(file.name)) return
+                    if (!SpringFiles.isConfigFile(file)) return
                     val module = ModuleUtilCore.findModuleForPsiElement(file) ?: return
 
                     // Keys contain dots; match against the whole typed key, not a single word.
@@ -47,7 +47,7 @@ class SpringPropertyCompletionContributor : CompletionContributor() {
                     result: CompletionResultSet,
                 ) {
                     val file = parameters.originalFile
-                    if (!SpringFiles.isAppConfig(file.name)) return
+                    if (!SpringFiles.isConfigFile(file)) return
                     val module = ModuleUtilCore.findModuleForPsiElement(file) ?: return
                     val key = PsiTreeUtil.getParentOfType(parameters.position, Property::class.java)?.key ?: return
 
@@ -71,11 +71,21 @@ object SpringFiles {
 
     fun isAppConfig(fileName: String) = CONFIG.matches(fileName)
 
+    /** An application*.yml / .properties file, or one that `spring.config.import` brings in. Needs a read action. */
+    fun isConfigFile(file: com.intellij.psi.PsiFile): Boolean = isAppConfig(file.name) || ConfigImports.isImported(file)
+
+    /**
+     * The application*.yml / .properties files in the project's own content, and the files `spring.config.import`
+     * brings in. Needs a read action.
+     */
+    fun appConfigFiles(project: com.intellij.openapi.project.Project): List<com.intellij.openapi.vfs.VirtualFile> =
+        (nameMatchedConfigFiles(project) + ConfigImports.of(project).files.keys).distinct()
+
     /**
      * The application*.yml / .properties files in the project's own content, found by file type rather than by going
      * through every file name the IDE has indexed (all open projects, libraries and the JDK). Needs a read action.
      */
-    fun appConfigFiles(project: com.intellij.openapi.project.Project): List<com.intellij.openapi.vfs.VirtualFile> {
+    fun nameMatchedConfigFiles(project: com.intellij.openapi.project.Project): List<com.intellij.openapi.vfs.VirtualFile> {
         val scope = com.intellij.psi.search.GlobalSearchScope.projectScope(project)
         return listOf(org.jetbrains.yaml.YAMLFileType.YML, com.intellij.lang.properties.PropertiesFileType.INSTANCE)
             .flatMap { com.intellij.psi.search.FileTypeIndex.getFiles(it, scope) }

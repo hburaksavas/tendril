@@ -4,6 +4,18 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### Configuration
+- `spring.config.import` is followed: files brought in with `classpath:`, `file:` or a path relative to the importing file (with `optional:`) get completion, navigation and inspections like `application*.yml`, and their values count for the chosen profile. An import in a profile's file or document belongs to that profile, profile variants of an imported file (`extra-dev.yml`) are read, imports of imported files are followed, and a `configtree:` directory gives one key per file
+- The `@Value` inlay hint names the environment variable that overrides the key (`env SERVER_PORT`), and the deployment file that sets it when one does
+- Environment variables in `docker-compose.yml`, Kubernetes manifests and Helm charts (`environment:` maps and `NAME=value` lists, `env:` lists with `name`/`value`): Ctrl+Click opens the configuration key or the code it sets; a name meant for Spring Boot that sets no key is reported, with a rename to the closest key's variable
+- Alt+Enter "Document '…' in additional metadata" on a key in `@Value("${…}")` or on an unknown key in a config file: writes it with its type, default and a description to `META-INF/additional-spring-configuration-metadata.json`. The project's own metadata file is read from the sources, so the key is known at once, without a build
+- New inspection: a custom key (one the unknown-key warning was told to ignore) that no code reads any more, with a fix that removes it
+- A key read with `env.getProperty("…")`, `@ConditionalOnProperty`, a `${…}` placeholder in another value or into a map field no longer counts as unknown
+
+### Messages
+- `MessageSource` keys: completion and Ctrl+Click to every locale for `getMessage("…")`, `new DefaultMessageSourceResolvable("…")`, `{key}` in constraint messages and Thymeleaf `#{key}`; a gutter icon on a key in `messages*.properties` lists the code and templates that use it. Bundles come from `spring.messages.basename` (`messages` by default) and `ValidationMessages`
+- New inspections: a key that another locale of the bundle lacks, a key nothing uses (keys built from a prefix such as `"status." + code` and Spring's own codes such as `NotNull.user.name` count as used), and a key in code that no bundle defines
+
 ## [0.16.1]
 
 ### Compatibility

@@ -70,7 +70,7 @@ class SpringHintsTest : SpringTestCase() {
             """,
             "Value",
         )
-        assertEquals("→ hello", ValueHints().hint(ann))
+        assertEquals("→ hello  ·  env APP_GREETING", ValueHints().hint(ann))
     }
 
     fun `test @Value without a placeholder gets no hint`() {

@@ -1,0 +1,2 @@
+@Value("${<spot>app.timeout</spot>:30}")
+private int timeout;

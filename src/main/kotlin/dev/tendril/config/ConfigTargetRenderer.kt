@@ -14,6 +14,7 @@ class ConfigTargetRenderer : PsiTargetPresentationRenderer<PsiElement>() {
             element.valueText.takeIf { it.isNotBlank() }?.let { "$path: ${it.take(60)}" } ?: path
         }
         is Property -> "${element.unescapedKey} = ${element.unescapedValue.orEmpty().take(60)}"
+        is com.intellij.psi.PsiFile -> "${element.name} (config tree)"
         else -> element.text.take(60)
     }
 
