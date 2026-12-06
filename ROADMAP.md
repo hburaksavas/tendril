@@ -85,8 +85,6 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 ## Phase 8 — Recordings, deeper
 - [x] Generate a `MockMvc` test from a recording (Feign calls as `@MockitoBean` stubs, recorded response as assertions), Java or Kotlin
 - [x] Fault injection for outgoing calls, through mocks: a chosen status, `delayMs`, or `fault` (`timeout`, `refused`), to exercise retry, circuit breaker and fallback code without touching the other service
-- [ ] Across services: when both sides run the recorder, the agent adds a header to outgoing calls; a Feign recording opens the incoming recording it caused in the other service, giving one timeline over several services
-- [ ] Transaction boundaries on the timeline: which method opened a transaction, commit or rollback, and which SQL ran inside it
 - (Feign recordings served as stubs: see Phase 7)
 
 ## Phase 9 — Configuration, deeper
@@ -99,22 +97,16 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [x] Messages: completion and navigation both ways for `MessageSource` keys (`getMessage("key")`, `{key}` in constraint messages, Thymeleaf `#{key}`) across `messages*.properties`; inspection for a key missing in one locale or used by no code
 
 ## Phase 10 — Beans and code analysis
-- [ ] Dependency graph from a controller through services and repositories to Feign clients (replaces the switched-off Spring Beans window), with the calls between bean methods and the outgoing calls that are not HTTP
 - [x] Inspection: `@Scheduled` without `@EnableScheduling` (quick fix on the `@SpringBootApplication` class)
-- [ ] Spring events: gutter navigation both ways between `publishEvent(...)` and `@EventListener` / `@TransactionalEventListener` by event type; inspection for an event type no listener receives
 
 ## Phase 11 — Messaging and contracts
 - [x] Send Test Message to a `@KafkaListener` / `@RabbitListener` through the running application (sample payload from the parameter type, destination from the annotation and config)
-- [ ] Send Test Message without a broker: call the listener method in the application directly (no converters, retries or transactions)
 - [x] OpenAPI viewer: API Docs tab for `/v3/api-docs` documents and spec files, with Send Request and Go to Source
-- [ ] OpenAPI: generate `openapi.yaml` from the endpoints, or report differences between an existing spec and the code (and Feign calls against the called service's document)
-- [ ] Outgoing HTTP beyond Feign: `RestClient`, `WebClient`, `RestTemplate` and `@HttpExchange` interfaces in the Outgoing tab, with addresses resolved per profile
 - [x] Sample JSON body in generated `.http` requests and cURL, built from the request DTO (`@JsonProperty`, `@JsonIgnore` respected); shared with mocks
 
 ## Phase 11b — Service calls across projects
 - [x] Linked projects (recent projects or a folder); snapshots of closed projects saved in the background
 - [x] Find Service Calls (editor context menu) call chain: React `fetch` → BFF endpoint → Feign → backend endpoint, both directions
-- [ ] `WebClient` / `RestClient` / `RestTemplate` calls and `axios` / wrapper functions of the frontend (configurable names)
 - [x] Create Feign Client Method from a controller handler, into the BFF (or this project), with the DTOs it needs
 
 ## Phase 12 — Spring Data JPA
@@ -123,9 +115,6 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 - [x] `@Query`: completion of entity names, attributes after `alias.`, aliases and `:parameter` names
 - [x] `@Query`: Ctrl+Click to the entity, attribute and method parameter; rename of an entity, attribute or parameter updates the query
 - [x] Parameter binding (JPQL and native): `:name` / `?n` with no method parameter, unused method parameters, named and positional mixed; `Pageable`, `Sort` and SpEL are understood
-- [ ] Derived query methods (`findByEmailAndStatus`): attribute completion and validation, generated JPQL as an inlay
-- [ ] Return type against the `SELECT` clause; `@Modifying` missing on `UPDATE` / `DELETE`; plural attribute dereferenced without a join
-- [ ] Validation of `@NamedQuery` (it already runs in the app) and `orm.xml` queries; constructor expressions (`new com.x.Dto(...)`) resolved to the class and constructor
 - [x] Run in App: run a `@Query` (or a JPQL scratch) in the running application through the recorder agent and its `EntityManager`; parameters asked for, result shown as a table, read-only by default
 - [x] SQL console through the application's `DataSource`: tables, columns and indexes of the schema, native SQL run with results as a table, read-only by default
 - [x] Run queries written in code from the gutter: `@Query`, `@NamedQuery` / `@NamedNativeQuery`, `createQuery` / `createNativeQuery`, `JdbcTemplate` / `NamedParameterJdbcTemplate` / `JdbcClient` calls
@@ -133,13 +122,42 @@ Target: IntelliJ IDEA 2025.3+ (unified distribution). Stack: Kotlin, IntelliJ Pl
 
 ## Phase 13 — Startup diagnostics
 - [x] Startup failure analyzer: the "APPLICATION FAILED TO START" report in the Run console links to the bean, config key or port it is about, with a quick fix where one exists (missing bean, property that does not bind, port in use)
-- [ ] Startup timeline from Actuator `/startup`: time spent initialising each bean, on the Recordings timeline view
-
-## Phase 14 — SpEL
-- [ ] SpEL in `@PreAuthorize`, `@Cacheable(key = ...)`, `@Value("#{...}")` and `@ConditionalOnExpression`: completion of method parameters and bean names, unknown parameter inspection (reuses the `@Query` parameter binding)
 
 ## Phase 15 — Running application, deeper
 - [x] Scheduled Tasks window: every `@Scheduled` method with its next run and Actuator `/scheduledtasks` data; "Run now" through the recorder agent
-- [ ] Resilience4j: navigation and completion between `@CircuitBreaker` / `@Retry` / `@RateLimiter` names and `resilience4j.*` config instances; a tab with each circuit breaker's state (CLOSED / OPEN / HALF_OPEN) and counters from Actuator
-- [ ] Invoke in App: call a public method of any bean in the running application from the gutter, arguments as JSON built from the parameter types, the returned value shown ("Run now" for every bean); the same gutter makes a repository or bean method slow, fail with an exception or time out in the running application (switched off with one action and on restart), as mocks already do for Feign calls
 - [x] Redis browser through the application's `RedisTemplate`: search keys, see values (strings, hashes, lists, sets) and TTLs, edit and delete; new keys, adding, editing and removing items of lists, sets and sorted sets, delete by pattern, memory use, JSON formatting
+
+# Next
+
+Open work, in the order it is planned. The phases above are kept as the record of what shipped.
+
+## Phase 16 — Outgoing calls beyond Feign
+One scanner for every HTTP client of Spring, used by the Outgoing tab and by the service-call chain.
+- [ ] Outgoing HTTP beyond Feign: `RestClient`, `WebClient`, `RestTemplate` and `@HttpExchange` interfaces in the Outgoing tab, with addresses resolved per profile
+- [ ] `WebClient` / `RestClient` / `RestTemplate` calls and `axios` / wrapper functions of the frontend (configurable names)
+
+## Phase 17 — Spring Data JPA, deeper
+- [ ] Derived query methods (`findByEmailAndStatus`): attribute completion and validation, generated JPQL as an inlay
+- [ ] Return type against the `SELECT` clause; `@Modifying` missing on `UPDATE` / `DELETE`; plural attribute dereferenced without a join
+- [ ] Validation of `@NamedQuery` (it already runs in the app) and `orm.xml` queries; constructor expressions (`new com.x.Dto(...)`) resolved to the class and constructor
+
+## Phase 18 — Acting inside the running application
+Through the recorder agent's control server (like Run in App and Run now) and Actuator.
+- [ ] Invoke in App: call a public method of any bean in the running application from the gutter, arguments as JSON built from the parameter types, the returned value shown ("Run now" for every bean); the same gutter makes a repository or bean method slow, fail with an exception or time out in the running application (switched off with one action and on restart), as mocks already do for Feign calls
+- [ ] Send Test Message without a broker: call the listener method in the application directly (no converters, retries or transactions)
+- [ ] Startup timeline from Actuator `/startup`: time spent initialising each bean, on the Recordings timeline view
+
+## Phase 19 — Recordings across services and transactions
+Builds on several applications of one project being told apart (0.18).
+- [ ] Across services: when both sides run the recorder, the agent adds a header to outgoing calls; a Feign recording opens the incoming recording it caused in the other service, giving one timeline over several services
+- [ ] Transaction boundaries on the timeline: which method opened a transaction, commit or rollback, and which SQL ran inside it
+
+## Phase 20 — Code analysis
+- [ ] Dependency graph from a controller through services and repositories to Feign clients (replaces the switched-off Spring Beans window), with the calls between bean methods and the outgoing calls that are not HTTP
+- [ ] Spring events: gutter navigation both ways between `publishEvent(...)` and `@EventListener` / `@TransactionalEventListener` by event type; inspection for an event type no listener receives
+- [ ] SpEL in `@PreAuthorize`, `@Cacheable(key = ...)`, `@Value("#{...}")` and `@ConditionalOnExpression`: completion of method parameters and bean names, unknown parameter inspection (reuses the `@Query` parameter binding)
+- [ ] Resilience4j: navigation and completion between `@CircuitBreaker` / `@Retry` / `@RateLimiter` names and `resilience4j.*` config instances; a tab with each circuit breaker's state (CLOSED / OPEN / HALF_OPEN) and counters from Actuator
+
+## Phase 21 — Contracts
+Uses the endpoint model and the outgoing clients of Phase 16.
+- [ ] OpenAPI: generate `openapi.yaml` from the endpoints, or report differences between an existing spec and the code (and Feign calls against the called service's document)
