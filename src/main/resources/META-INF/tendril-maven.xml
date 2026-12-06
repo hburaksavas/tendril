@@ -1,5 +1,8 @@
 <idea-plugin>
     <!-- Only loaded when the Maven plugin is present. -->
+    <extensions defaultExtensionNs="dev.tendril">
+        <recorderRunTarget implementation="dev.tendril.recordings.maven.MavenRecorderRunTarget"/>
+    </extensions>
     <actions>
         <action id="Tendril.AddRecorderToMavenRun"
                 class="dev.tendril.recordings.maven.AddRecorderToMavenRunAction"

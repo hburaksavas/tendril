@@ -64,6 +64,8 @@ class AppDataToolWindowFactory : ToolWindowFactory {
             (panel as? Disposable)?.let { content.setDisposer(it) }
             toolWindow.contentManager.addContent(content)
         }
+        // with several applications of the project running, which one the tabs read from
+        toolWindow.setTitleActions(listOf(dev.tendril.recordings.RunningAppChooser(project)))
     }
 
     companion object {

@@ -28,6 +28,15 @@
     <depends>org.jetbrains.plugins.yaml</depends>
     <depends optional="true" config-file="tendril-maven.xml">org.jetbrains.idea.maven</depends>
 
+    <extensionPoints>
+        <!-- kinds of run configuration the recorder can be switched on for (Java-based here, Maven in tendril-maven.xml) -->
+        <extensionPoint qualifiedName="dev.tendril.recorderRunTarget" interface="dev.tendril.recordings.run.RecorderRunTarget" dynamic="true"/>
+    </extensionPoints>
+
+    <extensions defaultExtensionNs="dev.tendril">
+        <recorderRunTarget implementation="dev.tendril.recordings.run.JavaRecorderRunTarget"/>
+    </extensions>
+
     <extensions defaultExtensionNs="com.intellij">
         <!-- the one Spring profile Tendril works with, chosen in the status bar -->
         <statusBarWidgetFactory id="TendrilSpringProfile" implementation="dev.tendril.config.ProfileWidgetFactory"/>
@@ -244,6 +253,10 @@
                 icon="AllIcons.Actions.Execute">
             <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Tendril.SendTestMessage"/>
         </action>
+        <action id="Tendril.AddRecorderToRunConfiguration" class="dev.tendril.recordings.run.AddRecorderToRunConfigurationAction"
+                text="Add Recorder to Run Configuration…"
+                description="Switch the Tendril recorder on or off for an Application, Spring Boot, Maven or other run configuration"
+                icon="AllIcons.General.Add"/>
         <action id="Tendril.RunQueryInApp" class="dev.tendril.appdata.RunQueryInAppAction"
                 text="Run Query in App" description="Run this query (@Query, @NamedQuery, createQuery, JdbcTemplate, JdbcClient) in the running application (needs the recorder; read-only unless writes are allowed)"
                 icon="AllIcons.Actions.Execute">

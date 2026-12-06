@@ -60,7 +60,7 @@ final class KafkaRecording implements BeanPostProcessor {
             Json event = Json.object()
                     .str("kind", "message")
                     .str("transport", "kafka")
-                    .str("project", Config.project())
+                    .str("project", Config.project()).str("app", Config.instance())
                     .num("time", r.timestamp() > 0 ? r.timestamp() : System.currentTimeMillis())
                     .num("durationMs", 0)
                     .num("flow", 0)

@@ -21,6 +21,13 @@ final class Config {
         return System.getProperty("tendril.recorder.project", "");
     }
 
+    /** This run of the application: tells the IDE apart two applications of one project running at once. */
+    private static final String INSTANCE = java.util.UUID.randomUUID().toString();
+
+    static String instance() {
+        return INSTANCE;
+    }
+
     static boolean enabled() {
         return !port().isEmpty();
     }

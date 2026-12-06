@@ -162,4 +162,15 @@ class DataConsoleTest {
         assertFalse(shown.editable());
         assertEquals("hex", shown.decodedBy());
     }
+
+    @Test
+    void theApplicationIsNamedByItsPropertyOrItsMainClass() {
+        var named = new org.springframework.context.support.GenericApplicationContext();
+        named.getEnvironment().getPropertySources().addFirst(
+                new org.springframework.core.env.MapPropertySource("test", Map.of("spring.application.name", " orders ")));
+        assertEquals("orders", ControlServer.applicationName(named));
+        String unnamed = ControlServer.applicationName(new org.springframework.context.support.GenericApplicationContext());
+        assertFalse(unnamed.isBlank() || unnamed.contains(" ") || unnamed.contains("."), unnamed);
+        assertEquals(Config.instance(), Config.instance());
+    }
 }

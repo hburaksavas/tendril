@@ -60,6 +60,7 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
         },
     )
     internal val port = JBIntSpinner(17843, 1024, 65535)
+    internal val recordSql = com.intellij.ui.components.JBCheckBox("Record the SQL of incoming requests")
     private var token = ""
 
     override fun getId() = "dev.tendril.settings"
@@ -104,6 +105,10 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
                 row("Port:") {
                     cell(port)
                     comment("Where the IDE listens for the recorder in the application. A new port applies after the IDE restarts.")
+                }
+                row {
+                    cell(recordSql)
+                    comment("Counts and times the JDBC statements run while serving each request (the SQL tab). Applies the next time the application starts.")
                 }
                 row("Keep recordings:") {
                     cell(keep)
@@ -211,6 +216,7 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
             addressMap() != s.serviceUrls ||
             port.number != recorder.port ||
             keep.number != recordings.max ||
+            recordSql.isSelected != recorder.recordSql ||
             token != recorder.token
     }
 
@@ -223,6 +229,7 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
         settings.changed()
         recorder.port = port.number
         recordings.max = keep.number
+        recorder.recordSql = recordSql.isSelected
         if (token != recorder.token) recorder.replaceToken(token)
         RecorderServer.getInstance() // the server keeps the port it started with until the IDE restarts
         DaemonCodeAnalyzer.getInstance(project).restart("Tendril settings")
@@ -236,6 +243,7 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
         addresses.items = s.serviceUrls.entries.sortedBy { it.key }.map { AddressRow(it.key, it.value) }.toMutableList()
         port.number = recorder.port
         keep.number = recordings.max
+        recordSql.isSelected = recorder.recordSql
         token = recorder.token
     }
 

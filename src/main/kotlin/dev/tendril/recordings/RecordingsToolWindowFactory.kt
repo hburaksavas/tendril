@@ -86,21 +86,18 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
     private val statuses = List(4) { SimpleColoredComponent().apply { isOpaque = false } }
     private val tabs = dev.tendril.ui.TabStrip(project, this)
     private val panes = mapOf(
-        RecordingKind.INCOMING to RecordingPane(project, RecordingKind.INCOMING, this, onSetup = ::copyArgument),
-        RecordingKind.OUTGOING to RecordingPane(project, RecordingKind.OUTGOING, this, onSetup = ::copyArgument),
-        RecordingKind.MESSAGE to RecordingPane(project, RecordingKind.MESSAGE, this, onSetup = ::copyArgument),
+        RecordingKind.INCOMING to RecordingPane(project, RecordingKind.INCOMING, this, onSetup = ::addToRunConfiguration),
+        RecordingKind.OUTGOING to RecordingPane(project, RecordingKind.OUTGOING, this, onSetup = ::addToRunConfiguration),
+        RecordingKind.MESSAGE to RecordingPane(project, RecordingKind.MESSAGE, this, onSetup = ::addToRunConfiguration),
     )
 
     init {
+        // several applications of the project running at once: which one the IDE talks to
+        val chooser = RunningAppChooser(project)
         // setting the recorder up is done once, so it waits behind a menu (and in the empty lists)
         val setup = DefaultActionGroup("Set Up the Recorder", true).apply {
             templatePresentation.icon = AllIcons.Actions.More
-            add(object : AnAction(
-                "Add Recorder to Maven Run Configuration",
-                "Attach the recorder to a spring-boot:run configuration", AllIcons.General.Add,
-            ), DumbAware {
-                override fun actionPerformed(e: AnActionEvent) = addToMavenRun()
-            })
+            ActionManager.getInstance().getAction("Tendril.AddRecorderToRunConfiguration")?.let { add(it) }
             add(object : AnAction("Copy Agent Argument", "Copy the -javaagent argument for any other run configuration", AllIcons.Actions.Copy),
                 DumbAware {
                 override fun actionPerformed(e: AnActionEvent) = copyArgument()
@@ -115,7 +112,7 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
             isOpaque = false
             border = JBUI.Borders.emptyLeft(8)
             add(statuses[index], BorderLayout.CENTER)
-            add(toolbarOf("TendrilRecordingsSetup", this@RecordingsPanel, setup), BorderLayout.EAST)
+            add(toolbarOf("TendrilRecordingsSetup", this@RecordingsPanel, chooser, setup), BorderLayout.EAST)
         }
         tabs.addIconTab("Incoming", TendrilIcons.Incoming, "Incoming requests", panes.getValue(RecordingKind.INCOMING), side(0))
         tabs.addIconTab("Outgoing", TendrilIcons.Outgoing, "Outgoing calls", panes.getValue(RecordingKind.OUTGOING), side(1))
@@ -147,28 +144,29 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
         }
         // a dot and a word; the port and what to do are in the tooltip
         val port = RecorderServer.getInstance().port
-        val connected = port != 0 && RecorderAgent.isConnected(project)
+        val apps = if (port != 0) store.connectedApps() else emptyList()
+        val connected = apps.isNotEmpty()
         statuses.forEach { status ->
             status.clear()
             status.icon = dev.tendril.ui.Dot(if (port == 0) Palette.FAILED else if (connected) Palette.OK else Palette.MUTED)
-            status.append(if (port == 0) "Not listening" else if (connected) "Connected" else "Waiting", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+            val word = when {
+                port == 0 -> "Not listening"
+                apps.size > 1 -> "${apps.size} connected"
+                connected -> "Connected"
+                else -> "Waiting"
+            }
+            status.append(word, SimpleTextAttributes.GRAYED_ATTRIBUTES)
             status.toolTipText = when {
                 port == 0 -> "The IDE could not open the recorder port; see the recorder settings"
-                connected -> "The application is connected to the recorder on port $port"
+                apps.size > 1 -> "Connected to the recorder on port $port: ${apps.joinToString { it.label }}"
+                connected -> "${apps.single().label} is connected to the recorder on port $port"
                 else -> "Waiting for an application started with the recorder (port $port)"
             }
         }
     }
 
-    private fun addToMavenRun() {
-        val action = ActionManager.getInstance().getAction("Tendril.AddRecorderToMavenRun")
-        if (action == null) {
-            Messages.showInfoMessage(
-                project, "Maven support is not available in this IDE. Use \"Copy Agent Argument\" and add it to the VM options of your run configuration.",
-                "Recorder",
-            )
-            return
-        }
+    private fun addToRunConfiguration() {
+        val action = ActionManager.getInstance().getAction("Tendril.AddRecorderToRunConfiguration") ?: return copyArgument()
         ActionUtil.invokeAction(action, com.intellij.ide.DataManager.getInstance().getDataContext(this), "TendrilRecordings", null, null)
     }
 
@@ -472,7 +470,7 @@ internal class RecordingPane(
                 }
         } else {
             list.emptyText.setText("Nothing recorded yet").appendLine(emptyHint())
-                .appendLine("Copy agent argument", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) { onSetup() }
+                .appendLine("Add the recorder to a run configuration", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) { onSetup() }
         }
     }
 
@@ -517,8 +515,11 @@ internal class RecordingPane(
             }
             // most important first, so a narrow window cuts the least useful part; the handler is in the list row and
             // behind Go to Controller, so it is not repeated here
+            val store = RecordingStore.getInstance(project)
             val line = listOfNotNull(
                 RecordingText.TIME.format(Date(r.time)),
+                // which service it came from, when several have run
+                store.appName(r.app)?.takeIf { store.knownAppCount() > 1 }?.let { "from $it" },
                 r.mock?.let { "mocked by $it" },
                 r.client?.let { "client $it" },
                 r.flow.takeIf { it > 0 }?.let { "flow $it" },
@@ -547,7 +548,8 @@ internal class RecordingPane(
             details.setTitle(4, if (count > 0) "SQL ($count)" else "SQL")
             val text = when {
                 r == null -> ""
-                queries.isEmpty() -> "No SQL executions recorded. To capture prepared JDBC statements, enable tendril.recorder.sql=true in the running application."
+                queries.isEmpty() -> if (RecorderSettings.getInstance().recordSql) "No SQL was run while serving this request."
+                else "SQL recording is switched off (Settings | Tools | Tendril | Recorder)."
                 else -> queries.sortedByDescending { it.count }.joinToString("\n\n") { query ->
                     val millis = java.math.BigDecimal.valueOf(query.durationMicros, 3).stripTrailingZeros().toPlainString()
                     "${query.count} executions · $millis ms total\n${query.template}"

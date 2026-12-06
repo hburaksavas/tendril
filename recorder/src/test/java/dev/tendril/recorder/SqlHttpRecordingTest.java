@@ -38,7 +38,7 @@ class SqlHttpRecordingTest {
         receiver.start();
         System.setProperty("tendril.recorder.port", Integer.toString(receiver.getAddress().getPort()));
         try (var context = (ServletWebServerApplicationContext) SpringApplication.run(TestApplication.class,
-                "--server.port=0", "--server.address=127.0.0.1", "--tendril.recorder.sql=true")) {
+                "--server.port=0", "--server.address=127.0.0.1")) { // on by default
             HttpClient client = HttpClient.newHttpClient();
             HttpRequest request = HttpRequest.newBuilder(URI.create(
                     "http://127.0.0.1:" + context.getWebServer().getPort() + "/sql-test")).build();
@@ -54,6 +54,36 @@ class SqlHttpRecordingTest {
             }
         } finally {
             System.clearProperty("tendril.recorder.port");
+            receiver.stop(0);
+        }
+    }
+
+    @Test
+    void sqlRecordingCanBeSwitchedOff() throws Exception {
+        var events = new LinkedBlockingQueue<byte[]>();
+        ObjectMapper json = new ObjectMapper();
+        HttpServer receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        receiver.createContext("/events", exchange -> {
+            byte[] body = exchange.getRequestBody().readAllBytes();
+            if (json.readTree(body).path("kind").asText().equals("http_in")) events.add(body);
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+        });
+        receiver.start();
+        System.setProperty("tendril.recorder.port", Integer.toString(receiver.getAddress().getPort()));
+        // as the agent argument sql=false sets it
+        System.setProperty("tendril.recorder.sql", "false");
+        try (var context = (ServletWebServerApplicationContext) SpringApplication.run(TestApplication.class,
+                "--server.port=0", "--server.address=127.0.0.1")) {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(
+                    "http://127.0.0.1:" + context.getWebServer().getPort() + "/sql-test")).build();
+            assertEquals(200, HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+            byte[] event = events.poll(5, TimeUnit.SECONDS);
+            assertNotNull(event, "Recorder should publish the request");
+            assertTrue(json.readTree(event).path("sql").isMissingNode(), new String(event));
+        } finally {
+            System.clearProperty("tendril.recorder.port");
+            System.clearProperty("tendril.recorder.sql");
             receiver.stop(0);
         }
     }

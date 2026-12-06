@@ -359,6 +359,44 @@ class AppDataTest : SpringTestCase() {
         waitFor { redis.statusText == "Deleted 3 keys · 0 keys of 7 in the database" }
     }
 
+    fun `test with two applications running, each call goes to the right one`() {
+        val paths = java.util.Collections.synchronizedList(mutableListOf<String>())
+        fun app(name: String): HttpServer = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
+            createContext("/") { exchange ->
+                paths += "$name ${exchange.requestURI.path}"
+                val bytes = """{"columns":["n"],"rows":[["$name"]],"truncated":false,"millis":1}""".toByteArray()
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.write(bytes)
+                exchange.close()
+            }
+            start()
+        }
+        val orders = app("orders")
+        val billing = app("billing")
+        try {
+            val store = RecordingStore.getInstance(project)
+            store.hello("o", "orders", orders.address.port, 8081, 1, null)
+            store.hello("b", "billing", billing.address.port, 8082, 2, null)
+            store.selectedApp = "o"
+
+            // App Data follows the chosen application
+            assertEquals("orders", AppDataClient.sql(project, "select 1", emptyMap(), false, null, 5).getOrThrow().rows.single().single())
+            store.selectedApp = "b"
+            assertEquals("billing", AppDataClient.sql(project, "select 1", emptyMap(), false, null, 5).getOrThrow().rows.single().single())
+
+            // a message is republished through the application that received it, whichever is chosen
+            val message = dev.tendril.recordings.Recording.fromJson(com.google.gson.JsonParser.parseString(
+                """{"kind":"message","app":"o","transport":"kafka","destination":"orders","body":"{}","replayable":true}""",
+            ).asJsonObject)!!
+            dev.tendril.recordings.RecorderServer.getInstance().republish(project, message).getOrThrow()
+            assertEquals(listOf("orders /sql", "billing /sql", "orders /replay"), paths.toList())
+        } finally {
+            orders.stop(0)
+            billing.stop(0)
+            RecordingStore.getInstance(project).selectedApp = null
+        }
+    }
+
     fun `test a JSON string is shown indented and saved back on one line`() {
         val calls = fakeApplication { _, form ->
             200 to when (form["op"]) {

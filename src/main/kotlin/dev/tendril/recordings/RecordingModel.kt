@@ -42,6 +42,8 @@ class Recording(
     val sql: List<SqlSummary> = emptyList(),
     /** The mock that answered instead of the real service or controller, when one did. */
     val mock: String? = null,
+    /** The run of the application that recorded it ([RunningApp.id]); null from recorders before 0.18. */
+    val app: String? = null,
 ) {
     companion object {
         fun fromJson(o: JsonObject): Recording? {
@@ -91,6 +93,7 @@ class Recording(
                     )
                 }.orEmpty(),
                 mock = o.str("mock"),
+                app = o.str("app"),
             )
         }
 
@@ -103,18 +106,109 @@ class Recording(
     }
 }
 
+/**
+ * One run of an application started with the recorder: what it announces every 15 seconds. Several can run for one
+ * project at once (services of a monorepo, or the same one twice); each has its own control server.
+ */
+data class RunningApp(
+    val id: String,
+    val name: String,
+    val controlPort: Int,
+    val httpPort: Int? = null,
+    val pid: Long? = null,
+    /** When the IDE first heard of it, to prefer the application started last. */
+    val firstSeen: Long = System.currentTimeMillis(),
+    val lastContact: Long = System.currentTimeMillis(),
+    /** The version of the mocks it holds ("" for none); null when its recorder cannot mock. */
+    val mocks: String? = null,
+) {
+    /** `order-service :8081`, or the name alone. */
+    val label: String get() = name + (httpPort?.let { " :$it" } ?: "")
+}
+
 /** What the recorder sent for one project: the latest [max] recordings of each kind. */
 @Service(Service.Level.PROJECT)
 class RecordingStore(val project: Project) : Disposable {
     private val lists = RecordingKind.entries.associateWith { ArrayDeque<Recording>() }
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
-    /** Port of the control server inside the application, announced by the recorder; 0 until it has connected. */
+    /** The applications that have announced themselves, by [RunningApp.id]; the ones gone quiet are dropped on reading. */
+    private val apps = java.util.concurrent.ConcurrentHashMap<String, RunningApp>()
+
+    /** The application the user chose for replays, App Data, Run Now and messages; null: the one started last. */
     @Volatile
-    var controlPort: Int = 0
+    var selectedApp: String? = null
+        set(value) {
+            field = value
+            listeners.forEach { it() }
+        }
+
+    /** The applications heard from in the last [CONNECTED_MS], by name. */
+    fun connectedApps(now: Long = System.currentTimeMillis()): List<RunningApp> {
+        apps.values.removeIf { now - it.lastContact >= FORGET_MS }
+        return apps.values.filter { now - it.lastContact < CONNECTED_MS }.sortedWith(compareBy({ it.name.lowercase() }, { it.httpPort ?: 0 }))
+    }
+
+    /** The chosen application while it is connected, else the one started last. */
+    fun chosenApp(): RunningApp? {
+        val connected = connectedApps()
+        return connected.firstOrNull { it.id == selectedApp } ?: connected.maxByOrNull { it.firstSeen }
+    }
+
+    /** The connected application with [id], if any. */
+    fun app(id: String?): RunningApp? = id?.let { wanted -> connectedApps().firstOrNull { it.id == wanted } }
+
+    /**
+     * Port of the control server of the chosen application; 0 until one has connected. Setting it registers an
+     * application that announces nothing else (a recorder before 0.18), and 0 forgets them all.
+     */
+    var controlPort: Int
+        get() = chosenApp()?.controlPort ?: 0
+        set(value) {
+            if (value <= 0) apps.clear() else hello(null, null, value, null, null, apps["port:$value"]?.mocks)
+        }
 
     @Volatile
     var lastContact: Long = 0
+        set(value) {
+            field = value
+            if (value == 0L) apps.clear()
+        }
+
+    /**
+     * An application announced itself: [id] is its run (null for recorders before 0.18, which are told apart by
+     * their control port), [mocks] the version of the mocks it holds.
+     */
+    fun hello(id: String?, name: String?, controlPort: Int, httpPort: Int?, pid: Long?, mocks: String?): RunningApp {
+        val now = System.currentTimeMillis()
+        val key = id?.takeIf { it.isNotEmpty() } ?: "port:$controlPort"
+        val app = apps.compute(key) { _, old ->
+            RunningApp(
+                id = key,
+                name = name?.takeIf { it.isNotBlank() } ?: old?.name ?: "application",
+                controlPort = controlPort,
+                httpPort = httpPort?.takeIf { it > 0 } ?: old?.httpPort,
+                pid = pid?.takeIf { it > 0 } ?: old?.pid,
+                firstSeen = old?.firstSeen ?: now,
+                lastContact = now,
+                mocks = mocks,
+            )
+        }!!
+        lastContact = now
+        listeners.forEach { it() }
+        return app
+    }
+
+    /** The name of the application [id], also shortly after it stopped; null when unknown. */
+    fun appName(id: String?): String? = id?.let { apps[it]?.name }
+
+    /** How many applications were heard from in the last minutes, connected or not. */
+    fun knownAppCount(): Int = apps.size
+
+    /** A recording arrived from the application [id]: it is still there. */
+    private fun seen(id: String?) {
+        if (id != null) apps.computeIfPresent(id) { _, app -> app.copy(lastContact = System.currentTimeMillis()) }
+    }
 
     /** How many recordings of each kind are kept; the user sets it in the Tendril settings. */
     var max: Int
@@ -126,6 +220,7 @@ class RecordingStore(val project: Project) : Disposable {
         }
 
     fun add(recording: Recording) {
+        seen(recording.app)
         synchronized(lists) {
             val list = lists.getValue(recording.kind)
             list.addFirst(recording)
@@ -147,9 +242,13 @@ class RecordingStore(val project: Project) : Disposable {
         listeners.forEach { it() }
     }
 
+    /** Contact from the application; with a [controlPort], an announcement from a recorder before 0.18. */
     fun touch(controlPort: Int?) {
+        if (controlPort != null && controlPort > 0) {
+            hello(null, null, controlPort, null, null, apps["port:$controlPort"]?.mocks)
+            return
+        }
         lastContact = System.currentTimeMillis()
-        if (controlPort != null && controlPort > 0) this.controlPort = controlPort
         listeners.forEach { it() }
     }
 
@@ -163,6 +262,12 @@ class RecordingStore(val project: Project) : Disposable {
     }
 
     companion object {
+        /** An application announces itself every 15 seconds: one is connected while it was heard from this recently. */
+        const val CONNECTED_MS = 40_000L
+
+        /** Applications silent for this long are forgotten. */
+        private const val FORGET_MS = 10 * 60_000L
+
         const val DEFAULT_MAX = 10
         const val LIMIT = 1000
         private const val MAX_KEY = "tendril.recordings.max"

@@ -34,6 +34,8 @@ class RecorderSettings : PersistentStateComponent<RecorderSettings.State> {
     class State {
         var token: String = ""
         var port: Int = 17843
+        /** Counts the JDBC statements run while serving each incoming request (agent argument `sql=false` when off). */
+        var recordSql: Boolean = true
     }
 
     private var state = State()
@@ -52,6 +54,12 @@ class RecorderSettings : PersistentStateComponent<RecorderSettings.State> {
     fun replaceToken(value: String) {
         state.token = value
     }
+
+    var recordSql: Boolean
+        get() = state.recordSql
+        set(value) {
+            state.recordSql = value
+        }
 
     var port: Int
         get() = state.port
@@ -125,10 +133,16 @@ class RecorderServer : Disposable {
             val store = stores[projectKey] ?: stores.values.singleOrNull()
             if (store != null) {
                 if (json.get("kind")?.asString == "hello") {
-                    store.touch(json.get("control")?.asInt)
-                    // a recorder that knows mocks reports the version it holds ("" for none)
-                    dev.tendril.mocks.MockStore.getInstance(store.project)
-                        .onHello(json.get("mocks")?.takeIf { it.isJsonPrimitive }?.asString)
+                    fun text(name: String) = json.get(name)?.takeIf { it.isJsonPrimitive }?.asString
+                    fun number(name: String) = json.get(name)?.takeIf { it.isJsonPrimitive }?.asLong
+                    val control = number("control")?.toInt() ?: 0
+                    if (control > 0) {
+                        // a recorder that knows mocks reports the version it holds ("" for none)
+                        val app = store.hello(text("app"), text("name"), control, number("httpPort")?.toInt(), number("pid"), text("mocks"))
+                        dev.tendril.mocks.MockStore.getInstance(store.project).onHello(app)
+                    } else {
+                        store.touch(null)
+                    }
                 } else {
                     Recording.fromJson(json)?.let {
                         store.touch(null)
@@ -146,7 +160,9 @@ class RecorderServer : Disposable {
 
     /** Republishes a recorded message through the application's own RabbitTemplate / KafkaTemplate. */
     fun republish(project: Project, r: Recording): Result<String> = runCatching {
-        val port = RecordingStore.getInstance(project).controlPort
+        // through the application that received the message, while it runs; else the chosen one
+        val store = RecordingStore.getInstance(project)
+        val port = (store.app(r.app) ?: store.chosenApp())?.controlPort ?: 0
         check(port > 0) { "The application has not connected yet. Start it with the recorder first." }
         val form = buildList {
             add("transport" to (r.transport ?: ""))
@@ -247,7 +263,9 @@ object RecorderAgent {
     fun rawArgument(project: Project): String {
         RecorderServer.getInstance().register(project)
         val jar = jarPath().toString().replace('\\', '/')
-        return "-javaagent:$jar=port=${RecorderServer.getInstance().port},token=${RecorderSettings.getInstance().token},project=${project.locationHash}"
+        val settings = RecorderSettings.getInstance()
+        val sql = if (settings.recordSql) "" else ",sql=false"
+        return "-javaagent:$jar=port=${RecorderServer.getInstance().port},token=${settings.token},project=${project.locationHash}$sql"
     }
 
     /** `-javaagent:<jar>=port=...,token=...,project=...`, quoted when it contains a space (for a command line). */
@@ -256,9 +274,6 @@ object RecorderAgent {
     /** Matches an agent argument written by [argument], whatever the port or token were. */
     val ARGUMENT_PATTERN = Regex("""\"?-javaagent:[^\s"]*tendril-recorder\.jar=[^\s"]*\"?""")
 
-    /** True while the application has reported in the last 40 seconds (it announces itself every 15). */
-    fun isConnected(project: Project): Boolean {
-        val store = RecordingStore.getInstance(project)
-        return store.lastContact > 0 && System.currentTimeMillis() - store.lastContact < 40_000
-    }
+    /** True while an application of [project] has reported in the last 40 seconds (each announces itself every 15). */
+    fun isConnected(project: Project): Boolean = RecordingStore.getInstance(project).chosenApp() != null
 }

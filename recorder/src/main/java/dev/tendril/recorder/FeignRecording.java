@@ -119,7 +119,7 @@ public final class FeignRecording implements Capability {
                             long millis, Mocks.Rule mock) {
             Json event = Json.object()
                     .str("kind", "http_out")
-                    .str("project", Config.project())
+                    .str("project", Config.project()).str("app", Config.instance())
                     .num("time", startedAt)
                     .num("durationMs", millis)
                     .num("flow", flow)

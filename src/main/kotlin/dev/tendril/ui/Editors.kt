@@ -29,7 +29,22 @@ internal object Editors {
 
     /** Replaces the content and the highlighting of [field]. */
     fun show(field: EditorTextField, text: String, type: FileType) {
-        field.setNewDocumentAndFileType(type, EditorFactory.getInstance().createDocument(text))
+        val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
+        if (field.isViewer && field.fileType == type) {
+            // a viewer showing the same kind of content (an editable field keeps a fresh document, so undo cannot bring back
+            // what another value held): change the text of the editor on screen instead of building a new editor, which
+            // could leave the old one showing
+            if (field.document.text != normalized) field.text = normalized
+            field.editor?.let { editor ->
+                editor.caretModel.moveToOffset(0)
+                editor.scrollingModel.scrollVertically(0)
+                editor.scrollingModel.scrollHorizontally(0)
+            }
+        } else {
+            field.setNewDocumentAndFileType(type, EditorFactory.getInstance().createDocument(normalized))
+        }
+        field.revalidate()
+        field.repaint()
     }
 
     private fun create(project: Project, type: FileType, viewer: Boolean): EditorTextField {

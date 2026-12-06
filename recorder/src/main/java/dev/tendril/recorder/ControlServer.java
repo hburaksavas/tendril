@@ -51,10 +51,43 @@ final class ControlServer {
         }));
         this.server.start();
         int port = server.getAddress().getPort();
-        // the IDE may start after the application: keep announcing where to reach us
+        String name = applicationName(context);
+        // the IDE may start after the application: keep announcing where to reach us, and which application we are
         hello.scheduleWithFixedDelay(() -> Sender.send(Json.object().str("kind", "hello")
-                .str("project", Config.project()).num("control", port).str("mocks", Mocks.version()).build()),
+                .str("project", Config.project()).str("app", Config.instance()).str("name", name)
+                .num("pid", ProcessHandle.current().pid()).num("httpPort", httpPort(context))
+                .num("control", port).str("mocks", Mocks.version()).build()),
                 0, 15, TimeUnit.SECONDS);
+    }
+
+    /** {@code spring.application.name}, else the simple name of the main class, else "application". */
+    static String applicationName(ApplicationContext context) {
+        try {
+            String name = context.getEnvironment().getProperty("spring.application.name");
+            if (name != null && !name.isBlank()) {
+                return name.strip();
+            }
+        } catch (RuntimeException ignored) {
+            // an environment that cannot resolve the property
+        }
+        String command = System.getProperty("sun.java.command", "").strip();
+        String main = command.isEmpty() ? "" : command.split("\\s+")[0];
+        if (main.endsWith(".jar")) {
+            main = main.substring(Math.max(main.lastIndexOf('/'), main.lastIndexOf('\\')) + 1);
+        } else if (main.contains(".")) {
+            main = main.substring(main.lastIndexOf('.') + 1);
+        }
+        return main.isEmpty() ? "application" : main;
+    }
+
+    /** The port the web server listens on, read now (it is known only once the server has started); 0 when none. */
+    private static long httpPort(ApplicationContext context) {
+        try {
+            Integer port = context.getEnvironment().getProperty("local.server.port", Integer.class);
+            return port == null ? 0 : port;
+        } catch (RuntimeException e) {
+            return 0;
+        }
     }
 
     void stop() {

@@ -91,4 +91,35 @@ class RecordingStoreTest : BasePlatformTestCase() {
         store.touch(null)
         assertEquals(4444, store.controlPort)
     }
+
+    fun `test several applications of one project are told apart and one is chosen`() {
+        val store = RecordingStore(project)
+        assertNull(store.chosenApp())
+        store.hello("a", "orders", 7001, 8081, 11, "")
+        Thread.sleep(5)
+        store.hello("b", "billing", 7002, 8082, 12, "")
+        assertEquals(listOf("billing", "orders"), store.connectedApps().map { it.name })
+        // the one started last, until the user picks another
+        assertEquals(7002, store.controlPort)
+        store.selectedApp = "a"
+        assertEquals(7001, store.controlPort)
+        assertEquals("orders :8081", store.chosenApp()!!.label)
+
+        // an announcement keeps when the application was first seen
+        store.hello("a", "orders", 7001, null, null, "v2")
+        assertEquals(8081, store.app("a")!!.httpPort)
+        assertEquals("v2", store.app("a")!!.mocks)
+
+        // gone quiet: no longer connected, but its recordings still name it
+        val later = System.currentTimeMillis() + RecordingStore.CONNECTED_MS + 1
+        assertEmpty(store.connectedApps(later))
+        assertEquals("orders", store.appName("a"))
+        store.lastContact = 0
+        assertNull(store.chosenApp())
+    }
+
+    fun `test a recording names the application that recorded it`() {
+        val r = Recording.fromJson(com.google.gson.JsonParser.parseString("""{"kind":"message","app":"a","transport":"kafka","destination":"t"}""").asJsonObject)!!
+        assertEquals("a", r.app)
+    }
 }

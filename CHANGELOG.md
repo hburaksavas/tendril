@@ -4,6 +4,16 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.18.0]
+
+### Recordings
+- Several applications of one project can run with the recorder at once (one IDE window, several services): each is tracked on its own, named by `spring.application.name` (else its main class) and its HTTP port. When more than one is running, a chooser in the Recordings and App Data title bars picks the one App Data, scheduled runs and new messages go to
+- A recorded message is republished through the application that recorded it, whichever is chosen; mocked responses are sent to every running application
+- Recordings show which application recorded them when several have
+- The SQL tab of incoming requests is filled without extra setup: SQL recording is on whenever the recorder is. Switch it off with "Record the SQL of incoming requests" in Settings | Tools | Tendril | Recorder or `tendril.recorder.sql=false` in the application
+- New "Add Recorder to Run Configuration…" (Recordings | Set Up the Recorder): lists the Application, Spring Boot, Kotlin and Maven run configurations with whether the recorder is on, and switches it with one click
+- Fixed: picking another recording while one was open could leave its request and response unshown
+
 ## [0.17.0]
 
 ### Configuration

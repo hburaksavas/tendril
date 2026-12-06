@@ -31,7 +31,8 @@ public class RecorderAutoConfiguration {
     @ConditionalOnClass(name = {"jakarta.servlet.Filter", "org.springframework.web.filter.OncePerRequestFilter"})
     static class Web {
         @Bean
-        @ConditionalOnProperty(prefix = "tendril.recorder", name = "sql", havingValue = "true")
+        // on unless switched off: in the IDE's recorder settings (agent argument sql=false) or with tendril.recorder.sql=false
+        @ConditionalOnProperty(prefix = "tendril.recorder", name = "sql", havingValue = "true", matchIfMissing = true)
         static BeanPostProcessor tendrilSqlRecording() {
             return new BeanPostProcessor() {
                 @Override

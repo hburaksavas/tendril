@@ -79,4 +79,35 @@ class RecorderRunOptionTest : BasePlatformTestCase() {
         RecorderRunConfigurationExtension().updateJavaParameters(configuration(), params, null)
         assertTrue(params.vmParametersList.list.isEmpty())
     }
+
+    fun `test run configurations are listed and the recorder switched on one`() {
+        val runManager = com.intellij.execution.RunManager.getInstance(project)
+        val factory = ConfigurationTypeUtil.findConfigurationType(ApplicationConfigurationType::class.java).configurationFactories.first()
+        val settings = runManager.createConfiguration("Order Service", factory)
+        runManager.addConfiguration(settings)
+        try {
+            val choice = dev.tendril.recordings.run.RecorderRunTargets.choices(project).single { it.settings.name == "Order Service" }
+            assertFalse(choice.on)
+            assertEquals("Order Service   Application", dev.tendril.recordings.run.RecorderRunTargets.label(choice))
+
+            dev.tendril.recordings.run.RecorderRunTargets.toggle(project, choice)
+            assertTrue(RecorderRunOption.isEnabled(settings.configuration as ApplicationConfiguration))
+            val again = dev.tendril.recordings.run.RecorderRunTargets.choices(project).single { it.settings.name == "Order Service" }
+            assertEquals("Order Service   Application · recorder on", dev.tendril.recordings.run.RecorderRunTargets.label(again))
+        } finally {
+            runManager.removeConfiguration(settings)
+        }
+    }
+
+    fun `test the agent argument switches SQL recording off only when asked`() {
+        val settings = RecorderSettings.getInstance()
+        assertFalse(RecorderAgent.rawArgument(project).contains("sql="))
+        try {
+            settings.recordSql = false
+            assertTrue(RecorderAgent.rawArgument(project).endsWith(",sql=false"))
+            assertTrue(RecorderAgent.ARGUMENT_PATTERN.matches(RecorderAgent.rawArgument(project)))
+        } finally {
+            settings.recordSql = true
+        }
+    }
 }

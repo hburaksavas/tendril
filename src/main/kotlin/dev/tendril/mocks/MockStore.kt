@@ -26,6 +26,7 @@ import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import dev.tendril.recordings.RecorderAgent
 import dev.tendril.recordings.RecorderSettings
 import dev.tendril.recordings.RecordingStore
+import dev.tendril.recordings.RunningApp
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -51,11 +52,6 @@ class MockStore(private val project: Project) : Disposable {
     var status: String = "Not sent yet"
         private set
 
-    @Volatile
-    private var applicationVersion: String? = null
-
-    @Volatile
-    private var applicationSupportsMocks: Boolean? = null
 
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val pushing = AtomicBoolean()
@@ -142,14 +138,13 @@ class MockStore(private val project: Project) : Disposable {
         }
     }
 
-    /** Called with the version the application reports; null when its recorder predates mocks. */
-    fun onHello(version: String?) {
-        applicationSupportsMocks = version != null
+    /** [app] announced itself with the version of the mocks it holds (null when its recorder predates mocks). */
+    fun onHello(app: RunningApp) {
+        val version = app.mocks
         if (version == null) {
-            if (active().isNotEmpty()) setStatus("Restart the application: its recorder is older than this plugin and cannot mock")
+            if (active().isNotEmpty()) setStatus("Restart ${app.name}: its recorder is older than this plugin and cannot mock")
             return
         }
-        applicationVersion = version
         if (version != MockFiles.form(active()).second) push()
     }
 
@@ -171,38 +166,36 @@ class MockStore(private val project: Project) : Disposable {
         }
     }
 
+    /** Sends the mocks to every connected application that can hold them (each service of a project mocks what it calls). */
     private fun send() {
         val rules = active()
-        val recordings = RecordingStore.getInstance(project)
-        val port = recordings.controlPort
-        if (port <= 0 || !RecorderAgent.isConnected(project)) {
+        val apps = RecordingStore.getInstance(project).connectedApps().filter { it.mocks != null }
+        if (apps.isEmpty()) {
             setStatus(if (rules.isEmpty()) "No active mocks" else "${count(rules.size)} waiting for the application to start with the recorder")
             return
         }
-        if (applicationSupportsMocks == false) return
-        val (form, version) = MockFiles.form(rules)
-        val result = runCatching {
-            val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/mocks"))
-                .timeout(Duration.ofSeconds(5))
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .header("X-Tendril-Token", RecorderSettings.getInstance().token)
-                .POST(HttpRequest.BodyPublishers.ofString(form)).build()
-            val response = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()
-                .send(request, HttpResponse.BodyHandlers.ofString())
-            check(response.statusCode() == 200) { response.body().ifBlank { "HTTP ${response.statusCode()}" } }
+        val (form, _) = MockFiles.form(rules)
+        val failures = apps.mapNotNull { app ->
+            runCatching {
+                val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:${app.controlPort}/mocks"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .header("X-Tendril-Token", RecorderSettings.getInstance().token)
+                    .POST(HttpRequest.BodyPublishers.ofString(form)).build()
+                val response = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()
+                    .send(request, HttpResponse.BodyHandlers.ofString())
+                check(response.statusCode() == 200) { response.body().ifBlank { "HTTP ${response.statusCode()}" } }
+            }.exceptionOrNull()?.let { "${app.name}: ${it.message}" }
         }
-        if (result.isSuccess) {
-            applicationVersion = version
-            setStatus(
-                when {
-                    !enabled -> "Mocks are off in the application"
-                    rules.isEmpty() -> "No active mocks"
-                    else -> "${count(rules.size)} active in the application"
-                },
-            )
-        } else {
-            setStatus("Could not send the mocks: ${result.exceptionOrNull()?.message}")
-        }
+        val where = if (apps.size == 1) "the application" else "${apps.size} applications"
+        setStatus(
+            when {
+                failures.isNotEmpty() -> "Could not send the mocks: ${failures.joinToString("; ")}"
+                !enabled -> "Mocks are off in $where"
+                rules.isEmpty() -> "No active mocks"
+                else -> "${count(rules.size)} active in $where"
+            },
+        )
     }
 
     private fun count(n: Int) = if (n == 1) "1 mock" else "$n mocks"
