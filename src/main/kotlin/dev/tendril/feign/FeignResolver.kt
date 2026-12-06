@@ -248,6 +248,7 @@ object FeignResolver {
     private fun valueOf(e: PsiElement): String? = when (e) {
         is YAMLKeyValue -> e.valueText.takeIf { v -> v.isNotBlank() }
         is Property -> e.unescapedValue?.takeIf { v -> v.isNotBlank() }
+        is com.intellij.psi.PsiFile -> e.text.trim().takeIf { v -> v.isNotBlank() } // a file of a config tree
         else -> null
     }
 
@@ -256,6 +257,7 @@ object FeignResolver {
     private fun keyText(e: PsiElement): String = when (e) {
         is YAMLKeyValue -> ConfigNavigation.yamlPath(e)
         is Property -> e.unescapedKey.orEmpty()
+        is com.intellij.psi.PsiFile -> e.name
         else -> e.text
     }
 

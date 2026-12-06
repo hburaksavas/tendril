@@ -77,9 +77,11 @@ object ConfigMetadata {
         return CachedValuesManager.getManager(project).getCachedValue(module) {
             val library = libraryIndex(module)
             val merged = LinkedHashMap(library.properties)
+            for (p in ProjectMetadataFiles.properties(project)) merged.putIfAbsent(p.name, p)
             for (p in ownProperties(project)) merged.putIfAbsent(p.name, p)
             CachedValueProvider.Result.create(
                 MetadataIndex(merged, library.hints, library.properties.isNotEmpty()),
+                ProjectMetadataFiles.tracker(project),
                 ProjectRootModificationTracker.getInstance(project),
                 dev.tendril.CodeStructureTracker.getInstance(project),
                 TendrilSettings.getInstance(project).tracker,

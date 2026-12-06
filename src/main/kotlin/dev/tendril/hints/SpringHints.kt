@@ -55,10 +55,27 @@ class ValueHints : SpringAnnotationHints() {
     override fun hint(annotation: UAnnotation): String? {
         val raw = annotation.findAttributeValue("value")?.evaluateString() ?: return null
         val project = annotation.sourcePsi?.project ?: return null
-        return resolvedValue(raw) { FeignResolver.substitute(project, it, FeignResolver.selectedProfile(project)) }
+        val value = resolvedValue(raw) { FeignResolver.substitute(project, it, FeignResolver.selectedProfile(project)) }
+        val env = envOverride(raw) { name -> dev.tendril.config.DeploymentEnv.byName(project)[name]?.firstOrNull()?.file?.name }
+        return listOfNotNull(value, env).joinToString("  ·  ").takeIf { it.isNotEmpty() }
     }
 
     companion object {
+        private val KEY = Regex("""\$\{\s*([^}:\s]+)""")
+
+        /**
+         * The environment variable that overrides the one key of [raw] (`${server.port}` -> `env SERVER_PORT`), with the
+         * deployment file that sets it when [setIn] names one. Null for none or several placeholders, an expression or a
+         * key that is an environment variable already.
+         */
+        fun envOverride(raw: String, setIn: (String) -> String?): String? {
+            if ("#{" in raw) return null
+            val key = KEY.findAll(raw).map { it.groupValues[1] }.distinct().singleOrNull() ?: return null
+            if ('.' !in key && '-' !in key) return null
+            val name = dev.tendril.config.EnvNames.envNameOf(key)
+            return "env $name" + (setIn(name)?.let { " set in $it" } ?: "")
+        }
+
         private val SECRET = Regex("(secret|password|passwd|token|credential|private[-._]?key|api[-._]?key)", RegexOption.IGNORE_CASE)
 
         /**

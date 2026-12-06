@@ -17,6 +17,8 @@ dependencies {
     compileOnly("io.github.openfeign:feign-core:13.6")
     compileOnly("org.springframework.amqp:spring-rabbit")
     compileOnly("org.springframework.kafka:spring-kafka")
+    compileOnly("jakarta.persistence:jakarta.persistence-api")
+    compileOnly("org.springframework.data:spring-data-redis")
 }
 
 tasks.compileJava {
@@ -48,6 +50,8 @@ dependencies {
     testImplementation("io.github.openfeign:feign-core:13.6")
     testImplementation("org.springframework.kafka:spring-kafka")
     testImplementation("org.springframework.amqp:spring-rabbit")
+    testImplementation("org.springframework.boot:spring-boot-starter-data-jpa")
+    testImplementation("org.springframework.data:spring-data-redis")
 }
 
 tasks.test {

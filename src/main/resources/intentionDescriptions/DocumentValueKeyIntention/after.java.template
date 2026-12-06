@@ -1,0 +1,10 @@
+{
+  "properties": [
+    {
+      "name": "app.timeout",
+      "type": "java.lang.Integer",
+      "description": "<spot>How long to wait, in seconds.</spot>",
+      "defaultValue": 30
+    }
+  ]
+}

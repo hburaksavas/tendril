@@ -43,6 +43,45 @@
                          level="WEAK WARNING" shortName="TendrilUnknownYamlKey"
                          displayName="Unknown Spring Boot property"
                          implementationClass="dev.tendril.config.UnknownYamlKeyInspection"/>
+        <localInspection language="Properties" groupName="Tendril" enabledByDefault="true"
+                         level="WEAK WARNING" shortName="TendrilUnusedPropertiesKey"
+                         displayName="Custom Spring Boot property that no code reads"
+                         implementationClass="dev.tendril.config.UnusedPropertiesKeyInspection"/>
+        <localInspection language="yaml" groupName="Tendril" enabledByDefault="true"
+                         level="WEAK WARNING" shortName="TendrilUnusedYamlKey"
+                         displayName="Custom Spring Boot property that no code reads"
+                         implementationClass="dev.tendril.config.UnusedYamlKeyInspection"/>
+        <!-- environment variables in docker-compose, Kubernetes and Helm files -> the configuration keys they set -->
+        <localInspection language="yaml" groupName="Tendril" enabledByDefault="true"
+                         level="WEAK WARNING" shortName="TendrilUnknownEnvVariable"
+                         displayName="Environment variable that sets no Spring Boot property"
+                         implementationClass="dev.tendril.config.UnknownEnvVariableInspection"/>
+        <gotoDeclarationHandler implementation="dev.tendril.config.EnvVariableGotoDeclarationHandler"/>
+        <intentionAction>
+            <language>JAVA</language>
+            <className>dev.tendril.config.DocumentValueKeyIntention</className>
+            <category>Tendril</category>
+        </intentionAction>
+        <intentionAction>
+            <language>kotlin</language>
+            <className>dev.tendril.config.DocumentValueKeyIntention</className>
+            <category>Tendril</category>
+        </intentionAction>
+
+        <!-- MessageSource keys: getMessage("..."), {key} in constraint messages, #{key} in Thymeleaf templates -->
+        <psi.referenceContributor language="UAST" implementation="dev.tendril.messages.MessageKeyReferenceContributor"/>
+        <psi.referenceContributor language="XML" implementation="dev.tendril.messages.ThymeleafMessageReferenceContributor"/>
+        <completion.contributor language="JAVA" implementationClass="dev.tendril.messages.MessageKeyCompletionContributor"/>
+        <completion.contributor language="kotlin" implementationClass="dev.tendril.messages.MessageKeyCompletionContributor"/>
+        <completion.contributor language="HTML" implementationClass="dev.tendril.messages.MessageKeyCompletionContributor"/>
+        <codeInsight.lineMarkerProvider language="Properties"
+                                        implementationClass="dev.tendril.messages.MessageKeyLineMarkerProvider"/>
+        <localInspection language="Properties" groupName="Tendril" enabledByDefault="true" level="WARNING"
+                         shortName="TendrilMessageBundle" displayName="Message key missing in a locale or not used"
+                         implementationClass="dev.tendril.messages.MessageBundleInspection"/>
+        <localInspection language="UAST" groupName="Tendril" enabledByDefault="true" level="WARNING"
+                         shortName="TendrilUnknownMessageKey" displayName="Message key that no message bundle defines"
+                         implementationClass="dev.tendril.messages.UnknownMessageKeyInspection"/>
         <completion.contributor language="kotlin"
                                 implementationClass="dev.tendril.config.ValuePlaceholderCompletionContributor"/>
         <completion.contributor language="JAVA"
@@ -118,6 +157,9 @@
                     factoryClass="dev.tendril.batch.BatchJobsToolWindowFactory"/>
         <toolWindow id="Scheduled Tasks" anchor="right" icon="/icons/scheduledTasks.svg"
                     factoryClass="dev.tendril.scheduling.ScheduledTasksToolWindowFactory"/>
+        <!-- the running application's database and Redis, through its own DataSource, EntityManager and RedisConnectionFactory -->
+        <toolWindow id="App Data" anchor="bottom" icon="/icons/appData.svg"
+                    factoryClass="dev.tendril.appdata.AppDataToolWindowFactory"/>
         <localInspection language="UAST" groupName="Tendril" enabledByDefault="true" level="WARNING"
                          shortName="TendrilSchedulingNotEnabled" displayName="@Scheduled without @EnableScheduling"
                          implementationClass="dev.tendril.scheduling.SchedulingNotEnabledInspection"/>
@@ -201,6 +243,11 @@
                 text="Run Scheduled Task Now" description="Run this @Scheduled method now in the running application (needs the recorder)"
                 icon="AllIcons.Actions.Execute">
             <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Tendril.SendTestMessage"/>
+        </action>
+        <action id="Tendril.RunQueryInApp" class="dev.tendril.appdata.RunQueryInAppAction"
+                text="Run Query in App" description="Run this @Query in the running application through its EntityManager (needs the recorder; read-only unless writes are allowed)"
+                icon="AllIcons.Actions.Execute">
+            <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Tendril.RunScheduledNow"/>
         </action>
     </actions>
 </idea-plugin>

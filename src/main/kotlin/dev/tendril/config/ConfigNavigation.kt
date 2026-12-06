@@ -45,9 +45,9 @@ object ConfigNavigation {
         val parent = element.parent ?: return null
         return when {
             parent is YAMLKeyValue && element === parent.key ->
-                if (SpringFiles.isAppConfig(element.containingFile.name)) yamlPath(parent) else null
+                if (SpringFiles.isConfigFile(element.containingFile)) yamlPath(parent) else null
             parent is Property && element.node?.elementType == PropertiesTokenTypes.KEY_CHARACTERS ->
-                if (SpringFiles.isAppConfig(element.containingFile.name)) parent.unescapedKey else null
+                if (SpringFiles.isConfigFile(element.containingFile)) parent.unescapedKey else null
             else -> null
         }
     }
@@ -113,6 +113,7 @@ object ConfigNavigation {
                 tracker.forLanguage(org.jetbrains.yaml.YAMLLanguage.INSTANCE),
                 tracker.forLanguage(com.intellij.lang.properties.PropertiesLanguage.INSTANCE),
                 ProjectRootModificationTracker.getInstance(project),
+                com.intellij.openapi.vfs.VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS, // files of a config tree
             )
         }
 
@@ -130,6 +131,10 @@ object ConfigNavigation {
                     index.getOrPut(MetadataIndex.normalize(key)) { mutableListOf() }.add(p.psiElement)
                 }
             }
+        }
+        // `spring.config.import=configtree:...`: each file is a key, its content the value
+        for ((key, file) in ConfigImports.treeEntries(project)) {
+            index.getOrPut(MetadataIndex.normalize(key)) { mutableListOf() }.add(file)
         }
         return index
     }
