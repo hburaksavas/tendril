@@ -4,6 +4,8 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.17.0]
+
 ### Configuration
 - `spring.config.import` is followed: files brought in with `classpath:`, `file:` or a path relative to the importing file (with `optional:`) get completion, navigation and inspections like `application*.yml`, and their values count for the chosen profile. An import in a profile's file or document belongs to that profile, profile variants of an imported file (`extra-dev.yml`) are read, imports of imported files are followed, and a `configtree:` directory gives one key per file
 - The `@Value` inlay hint names the environment variable that overrides the key (`env SERVER_PORT`), and the deployment file that sets it when one does
