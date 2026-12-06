@@ -127,8 +127,8 @@ class DataConsoleTest {
         assertTrue(tables.contains("\"dataSources\":[\"dataSource\"]"), tables);
 
         String customer = SqlConsole.schema(context, form("table", "CUSTOMER", "schema", "PUBLIC"));
-        assertTrue(customer.contains("[\"ID\",\"BIGINT(64)\",\"not null\",\"primary key\"]"), customer);
-        assertTrue(customer.contains("REFERRER_ID"), customer);
+        assertTrue(customer.contains("[\"ID\",\"BIGINT(64)\",\"not null\",\"primary key\",\"\"]"), customer);
+        assertTrue(customer.contains("\"REFERRER_ID\",\"BIGINT(64)\",\"null\",\"\",\"CUSTOMER.ID\"]"), customer);
     }
 
     @Test

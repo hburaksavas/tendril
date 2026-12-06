@@ -62,8 +62,146 @@ final class RedisBrowser {
                     yield get(context, connection, key(form));
                 }
                 case "del" -> Json.object().num("deleted", nullToZero(connection.keyCommands().del(key(form)))).build();
+                case "create" -> create(context, connection, form);
+                case "add" -> {
+                    add(connection, key(form), form);
+                    yield get(context, connection, key(form));
+                }
+                case "lset" -> {
+                    connection.listCommands().lSet(key(form), index(form), bytes(form.getOrDefault("value", "")));
+                    yield get(context, connection, key(form));
+                }
+                case "remove" -> {
+                    remove(connection, key(form), form);
+                    yield get(context, connection, key(form));
+                }
+                case "count" -> {
+                    Matching matching = matching(connection, form.getOrDefault("pattern", "*"));
+                    yield Json.object().num("count", matching.keys.size()).bool("capped", matching.capped).build();
+                }
+                case "delpattern" -> deleteMatching(connection, form.getOrDefault("pattern", ""));
                 default -> throw new IllegalArgumentException("unknown operation '" + op + "'");
             };
+        }
+    }
+
+    static final int MAX_MATCHING = 100_000;
+    private static final int DELETE_BATCH = 500;
+
+    /** A new key of any type with its first value (a field, item or member) and, when given, a TTL in seconds. */
+    private static String create(ApplicationContext context, RedisConnection connection, Map<String, String> form) {
+        byte[] key = key(form);
+        if (Boolean.TRUE.equals(connection.keyCommands().exists(key))) {
+            throw new IllegalArgumentException("'" + form.get("key") + "' exists already");
+        }
+        byte[] value = bytes(form.getOrDefault("value", ""));
+        String type = form.getOrDefault("type", "string");
+        switch (type) {
+            case "string" -> connection.stringCommands().set(key, value);
+            case "hash" -> connection.hashCommands().hSet(key, bytes(form.get("field")), value);
+            case "list" -> connection.listCommands().rPush(key, value);
+            case "set" -> connection.setCommands().sAdd(key, value);
+            case "zset" -> connection.zSetCommands().zAdd(key, score(form), value);
+            default -> throw new IllegalArgumentException("unknown type '" + type + "'");
+        }
+        long ttl = Long.parseLong(form.getOrDefault("ttl", "-1").trim());
+        if (ttl > 0) {
+            connection.keyCommands().expire(key, ttl);
+        }
+        return get(context, connection, key);
+    }
+
+    /** Adds an item: at the end of a list, to a set, or to a sorted set with its score (a new score for a member). */
+    private static void add(RedisConnection connection, byte[] key, Map<String, String> form) {
+        byte[] value = bytes(form.getOrDefault("value", ""));
+        DataType type = connection.keyCommands().type(key);
+        switch (type == null ? DataType.NONE : type) {
+            case LIST -> connection.listCommands().rPush(key, value);
+            case SET -> connection.setCommands().sAdd(key, value);
+            case ZSET -> connection.zSetCommands().zAdd(key, score(form), value);
+            default -> throw new IllegalArgumentException("Items are added to lists, sets and sorted sets only");
+        }
+    }
+
+    /** Removes a list item by its index, or a set or sorted set member by its value. */
+    private static void remove(RedisConnection connection, byte[] key, Map<String, String> form) {
+        DataType type = connection.keyCommands().type(key);
+        switch (type == null ? DataType.NONE : type) {
+            case LIST -> {
+                // Redis removes list items by value only: mark the one at the index with a value no one uses, remove that
+                byte[] marker = ("__tendril_removed_" + System.nanoTime()).getBytes(StandardCharsets.UTF_8);
+                connection.listCommands().lSet(key, index(form), marker);
+                connection.listCommands().lRem(key, 1, marker);
+            }
+            case SET -> connection.setCommands().sRem(key, bytes(form.get("value")));
+            case ZSET -> connection.zSetCommands().zRem(key, bytes(form.get("value")));
+            default -> throw new IllegalArgumentException("Items are removed from lists, sets and sorted sets only");
+        }
+    }
+
+    private static long index(Map<String, String> form) {
+        try {
+            return Long.parseLong(form.getOrDefault("index", "").trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("No list index");
+        }
+    }
+
+    private static double score(Map<String, String> form) {
+        try {
+            return Double.parseDouble(form.getOrDefault("score", "0").trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("The score is not a number: " + form.get("score"));
+        }
+    }
+
+    record Matching(List<byte[]> keys, boolean capped) {
+    }
+
+    /** Every key matching [pattern] (SCAN), at most {@link #MAX_MATCHING}. */
+    private static Matching matching(RedisConnection connection, String pattern) {
+        List<byte[]> keys = new ArrayList<>();
+        ScanOptions options = ScanOptions.scanOptions().match(pattern.isBlank() ? "*" : pattern).count(1000).build();
+        try (Cursor<byte[]> cursor = connection.keyCommands().scan(options)) {
+            while (cursor.hasNext()) {
+                if (keys.size() == MAX_MATCHING) {
+                    return new Matching(keys, true);
+                }
+                keys.add(cursor.next());
+            }
+        }
+        return new Matching(keys, false);
+    }
+
+    /** Deletes the keys matching [pattern], in batches. An empty pattern or a bare {@code *} is refused. */
+    private static String deleteMatching(RedisConnection connection, String pattern) {
+        if (pattern.isBlank() || pattern.strip().equals("*")) {
+            throw new IllegalArgumentException("Give a pattern narrower than *");
+        }
+        Matching matching = matching(connection, pattern);
+        long deleted = 0;
+        for (int i = 0; i < matching.keys.size(); i += DELETE_BATCH) {
+            List<byte[]> batch = matching.keys.subList(i, Math.min(i + DELETE_BATCH, matching.keys.size()));
+            deleted += nullToZero(connection.keyCommands().del(batch.toArray(new byte[0][])));
+        }
+        return Json.object().num("deleted", deleted).bool("capped", matching.capped).build();
+    }
+
+    /** Bytes the key and its value take in Redis ({@code MEMORY USAGE}), or -1 when the server cannot say. */
+    private static long memory(RedisConnection connection, byte[] key) {
+        try {
+            Object answer = connection.execute("MEMORY", "USAGE".getBytes(StandardCharsets.UTF_8), key);
+            return answer instanceof Number n ? n.longValue() : -1;
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
+
+    private static long dbSize(RedisConnection connection) {
+        try {
+            return nullToZero(connection.serverCommands().dbSize());
+        } catch (RuntimeException e) {
+            return -1;
         }
     }
 
@@ -99,7 +237,7 @@ final class RedisBrowser {
             }
         }
         keys.sort(java.util.Comparator.comparing(k -> k.get(0)));
-        return Json.object().raw("keys", Json.rows(keys)).bool("truncated", truncated).build();
+        return Json.object().raw("keys", Json.rows(keys)).bool("truncated", truncated).num("total", dbSize(connection)).build();
     }
 
     static String get(ApplicationContext context, RedisConnection connection, byte[] key) {
@@ -108,7 +246,7 @@ final class RedisBrowser {
         if (type == null || type == DataType.NONE) {
             return out.str("type", "none").build();
         }
-        out.str("type", type.code()).num("ttl", nullToZero(connection.keyCommands().ttl(key)));
+        out.str("type", type.code()).num("ttl", nullToZero(connection.keyCommands().ttl(key))).num("memory", memory(connection, key));
         Decoder decoder = new Decoder(context);
         switch (type) {
             case STRING -> {
@@ -138,30 +276,40 @@ final class RedisBrowser {
                 List<List<String>> rows = new ArrayList<>();
                 List<byte[]> items = connection.listCommands().lRange(key, 0, MAX_ITEMS - 1);
                 int index = 0;
+                boolean editable = true;
                 for (byte[] item : items == null ? List.<byte[]>of() : items) {
-                    rows.add(java.util.Arrays.asList(String.valueOf(index++), decoder.value(item, false).text));
+                    Shown shown = decoder.value(item, false);
+                    editable &= shown.editable;
+                    rows.add(java.util.Arrays.asList(String.valueOf(index++), shown.text));
                 }
                 out.raw("columns", Json.strings(List.of("index", "value"))).raw("rows", Json.rows(rows))
-                        .num("size", nullToZero(connection.listCommands().lLen(key)));
+                        .num("size", nullToZero(connection.listCommands().lLen(key))).bool("editable", editable);
             }
             case SET -> {
                 List<List<String>> rows = new ArrayList<>();
+                boolean editable = true;
                 try (Cursor<byte[]> cursor = connection.setCommands().sScan(key, ScanOptions.scanOptions().count(1000).build())) {
                     while (cursor.hasNext() && rows.size() < MAX_ITEMS) {
-                        rows.add(java.util.Arrays.asList(decoder.value(cursor.next(), false).text));
+                        Shown shown = decoder.value(cursor.next(), false);
+                        editable &= shown.editable;
+                        rows.add(java.util.Arrays.asList(shown.text));
                     }
                 }
+                rows.sort(java.util.Comparator.comparing(r -> String.valueOf(r.get(0))));
                 out.raw("columns", Json.strings(List.of("member"))).raw("rows", Json.rows(rows))
-                        .num("size", nullToZero(connection.setCommands().sCard(key)));
+                        .num("size", nullToZero(connection.setCommands().sCard(key))).bool("editable", editable);
             }
             case ZSET -> {
                 List<List<String>> rows = new ArrayList<>();
                 var tuples = connection.zSetCommands().zRangeWithScores(key, 0, MAX_ITEMS - 1);
+                boolean editable = true;
                 for (Tuple tuple : tuples == null ? java.util.Set.<Tuple>of() : tuples) {
-                    rows.add(java.util.Arrays.asList(String.valueOf(tuple.getScore()), decoder.value(tuple.getValue(), false).text));
+                    Shown shown = decoder.value(tuple.getValue(), false);
+                    editable &= shown.editable;
+                    rows.add(java.util.Arrays.asList(String.valueOf(tuple.getScore()), shown.text));
                 }
                 out.raw("columns", Json.strings(List.of("score", "member"))).raw("rows", Json.rows(rows))
-                        .num("size", nullToZero(connection.zSetCommands().zCard(key)));
+                        .num("size", nullToZero(connection.zSetCommands().zCard(key))).bool("editable", editable);
             }
             default -> out.str("value", "(" + type.code() + " values are not shown)").bool("editable", false);
         }

@@ -145,6 +145,10 @@
                     factoryClass="dev.tendril.endpoints.EndpointsToolWindowFactory"/>
         <codeInsight.lineMarkerProvider language="kotlin"
                                         implementationClass="dev.tendril.feign.FeignLineMarkerProvider"/>
+        <codeInsight.lineMarkerProvider language="kotlin"
+                                        implementationClass="dev.tendril.appdata.RunQueryLineMarkerProvider"/>
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="dev.tendril.appdata.RunQueryLineMarkerProvider"/>
         <codeInsight.lineMarkerProvider language="JAVA"
                                         implementationClass="dev.tendril.feign.FeignLineMarkerProvider"/>
         <toolWindow id="Spring Actuator" anchor="right" icon="/icons/actuator.svg"
@@ -241,7 +245,7 @@
             <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Tendril.SendTestMessage"/>
         </action>
         <action id="Tendril.RunQueryInApp" class="dev.tendril.appdata.RunQueryInAppAction"
-                text="Run Query in App" description="Run this @Query in the running application through its EntityManager (needs the recorder; read-only unless writes are allowed)"
+                text="Run Query in App" description="Run this query (@Query, @NamedQuery, createQuery, JdbcTemplate, JdbcClient) in the running application (needs the recorder; read-only unless writes are allowed)"
                 icon="AllIcons.Actions.Execute">
             <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Tendril.RunScheduledNow"/>
         </action>

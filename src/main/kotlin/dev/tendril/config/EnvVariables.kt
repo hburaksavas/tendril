@@ -97,7 +97,9 @@ object DeploymentEnv {
     fun byName(project: Project): Map<String, List<EnvEntry>> =
         CachedValuesManager.getManager(project).getCachedValue(project) {
             val psiManager = PsiManager.getInstance(project)
+            // sorted by path: the index gives files in no fixed order, and navigation lists them in this order
             val all = FileTypeIndex.getFiles(org.jetbrains.yaml.YAMLFileType.YML, GlobalSearchScope.projectScope(project))
+                .sortedBy { it.path }
                 .mapNotNull { psiManager.findFile(it) }
                 .flatMap { entries(it) }
             CachedValueProvider.Result.create(

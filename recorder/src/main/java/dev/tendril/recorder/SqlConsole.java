@@ -157,14 +157,23 @@ final class SqlConsole {
                     keys.add(rs.getString("COLUMN_NAME"));
                 }
             }
+            Map<String, String> references = new java.util.HashMap<>();
+            try (ResultSet rs = meta.getImportedKeys(connection.getCatalog(), schema, table)) {
+                while (rs.next()) {
+                    references.put(rs.getString("FKCOLUMN_NAME"), rs.getString("PKTABLE_NAME") + "." + rs.getString("PKCOLUMN_NAME"));
+                }
+            } catch (SQLException ignored) {
+                // a view, or a driver that does not list foreign keys
+            }
             try (ResultSet rs = meta.getColumns(connection.getCatalog(), schema, table, "%")) {
                 while (rs.next()) {
                     String name = rs.getString("COLUMN_NAME");
                     String type = rs.getString("TYPE_NAME");
                     int size = rs.getInt("COLUMN_SIZE");
+                    // name, type, nullability, "primary key" or "", the referenced table.column or ""
                     columns.add(List.of(name, size > 0 && size < 100_000 ? type + "(" + size + ")" : type,
                             "YES".equals(rs.getString("IS_NULLABLE")) ? "null" : "not null",
-                            keys.contains(name) ? "primary key" : ""));
+                            keys.contains(name) ? "primary key" : "", references.getOrDefault(name, "")));
                 }
             }
             Map<String, List<String>> indexes = new LinkedHashMap<>();
