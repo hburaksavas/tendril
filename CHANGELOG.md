@@ -4,6 +4,8 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.18.1]
+
 ### Recordings
 - An application that sends recordings counts as connected even when its periodic announcement did not arrive: every recording says where the IDE reaches it, so the status no longer stays on Waiting while recordings come in, and App Data, Run Now and new messages reach it
 - The recorder keeps announcing the application after a failed announcement instead of stopping for good
