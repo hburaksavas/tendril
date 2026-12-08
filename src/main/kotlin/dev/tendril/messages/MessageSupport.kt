@@ -22,6 +22,8 @@ import com.intellij.patterns.PlatformPatterns
 import com.intellij.patterns.XmlPatterns
 import com.intellij.patterns.uast.injectionHostUExpression
 import com.intellij.psi.*
+import com.intellij.psi.search.LocalSearchScope
+import com.intellij.psi.search.searches.ReferencesSearch
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
 import com.intellij.psi.util.PsiModificationTracker
@@ -30,6 +32,13 @@ import com.intellij.psi.xml.XmlAttributeValue
 import com.intellij.uast.UastHintedVisitorAdapter
 import com.intellij.util.ProcessingContext
 import org.jetbrains.uast.UAnnotation
+import org.jetbrains.uast.UBinaryExpression
+import org.jetbrains.uast.UClass
+import org.jetbrains.uast.UEnumConstant
+import org.jetbrains.uast.UMethod
+import org.jetbrains.uast.UResolvable
+import org.jetbrains.uast.UReturnExpression
+import org.jetbrains.uast.UastBinaryOperator
 import org.jetbrains.uast.UCallExpression
 import org.jetbrains.uast.UElement
 import org.jetbrains.uast.UExpression
@@ -45,7 +54,8 @@ import org.jetbrains.uast.visitor.AbstractUastNonRecursiveVisitor
 /**
  * Strings in code that name a message key: the first argument of `MessageSource.getMessage(...)` /
  * `MessageSourceAccessor.getMessage(...)`, of `new DefaultMessageSourceResolvable(...)`, and the `{key}` of a constraint
- * annotation's `message`. Java and Kotlin.
+ * annotation's `message`, and the argument of an enum constant whose value code passes to one of those
+ * (`USER_NOT_FOUND("error.user.not-found")` with `getMessage(code.getKey(), ...)`). Java and Kotlin.
  */
 internal object MessageKeyPositions {
     private const val MESSAGE_SOURCE = "org.springframework.context.MessageSource"
@@ -68,11 +78,69 @@ internal object MessageKeyPositions {
             return g.value to TextRange(valueRange.startOffset + g.range.first, valueRange.startOffset + g.range.last + 1)
         }
 
+        if (value.isBlank() || ' ' in value.trim()) return null
+
+        // enum ErrorCode { USER_NOT_FOUND("error.user.not-found"); ... }
+        if (parent is UEnumConstant) {
+            val index = parent.valueArguments.indexOfFirst { it.sourcePsi == host }.takeIf { it >= 0 } ?: argumentIndex(host)
+            return if (index >= 0 && carriesKey(parent, index)) value to valueRange else null
+        }
+
         val call = parent as? UCallExpression ?: return null
         if (call.valueArguments.firstOrNull()?.sourcePsi != host) return null
         if (!isMessageCall(call)) return null
-        if (value.isBlank() || ' ' in value.trim()) return null
         return value to valueRange
+    }
+
+    /** Kotlin enum entries have no UAST arguments: the place of `"key"` among the entry's `(arguments)`. */
+    private fun argumentIndex(host: PsiElement): Int {
+        val argument = host.parent ?: return -1
+        val list = argument.parent ?: return -1
+        if (!list.text.startsWith("(")) return -1
+        return list.children.filter { it.javaClass == argument.javaClass }.indexOf(argument)
+    }
+
+    /** The [index]th constructor argument of an enum constant ends up as the key of a message call somewhere. */
+    private fun carriesKey(constant: UEnumConstant, index: Int): Boolean {
+        // Kotlin enum entries do not resolve to their constructor: take the one that fits the arguments
+        val constructor = constant.resolve()
+            ?: constant.getParentOfType<UClass>()?.javaPsi?.constructors
+                ?.filter { it.parameterList.parametersCount > index }
+                ?.singleOrNull()
+        val parameter = constructor?.parameterList?.parameters?.getOrNull(index) ?: return false
+        val source = parameter.navigationElement
+        return CachedValuesManager.getCachedValue(source) {
+            CachedValueProvider.Result.create(computeCarriesKey(source), PsiModificationTracker.MODIFICATION_COUNT)
+        }
+    }
+
+    private fun computeCarriesKey(parameter: PsiElement): Boolean {
+        // the parameter (a Kotlin `val`), the fields it is assigned to, and getters returning those fields
+        val carriers = mutableListOf(parameter)
+        for (ref in ReferencesSearch.search(parameter, LocalSearchScope(parameter.containingFile)).findAll()) {
+            val assignment = ref.element.toUElement()?.uastParent as? UBinaryExpression ?: continue
+            if (assignment.operator != UastBinaryOperator.ASSIGN || assignment.rightOperand.sourcePsi != ref.element) continue
+            val field = (assignment.leftOperand as? UResolvable)?.resolve() as? PsiField ?: continue
+            carriers += field
+            for (fieldRef in ReferencesSearch.search(field, LocalSearchScope(parameter.containingFile)).findAll()) {
+                if (fieldRef.element.toUElement()?.uastParent !is UReturnExpression) continue
+                val getter = fieldRef.element.toUElement()?.getParentOfType<UMethod>()?.javaPsi ?: continue
+                if (!getter.hasParameters()) carriers += getter
+            }
+        }
+        return carriers.any { carrier -> ReferencesSearch.search(carrier).anyMatch { isMessageArgument(it.element) } }
+    }
+
+    /** [element] is (part of) the first argument of a message call: `getMessage(code.getKey(), ...)`. */
+    private fun isMessageArgument(element: PsiElement): Boolean {
+        var e: PsiElement? = element
+        repeat(4) {
+            val current = e ?: return false
+            val call = current.toUElement()?.uastParent as? UCallExpression
+            if (call != null && call.valueArguments.firstOrNull()?.sourcePsi == current) return isMessageCall(call)
+            e = current.parent
+        }
+        return false
     }
 
     private fun isMessageCall(call: UCallExpression): Boolean {

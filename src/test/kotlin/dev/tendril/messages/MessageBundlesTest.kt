@@ -197,4 +197,60 @@ class MessageBundlesTest : SpringTestCase() {
         assertFalse(MessageUsages.mentions("\"greeting.long\"", "greeting"))
         assertTrue(MessageUsages.mentions("Say greeting.", "greeting"))
     }
+
+    private fun keysIn(file: com.intellij.psi.PsiFile) =
+        PsiTreeUtil.findChildrenOfType(file, PsiLanguageInjectionHost::class.java).flatMap { host -> messageReferences(host).map { it.key } }
+
+    fun `test a key in a Java enum that reaches getMessage resolves, is completed and checked`() {
+        bundle()
+        myFixture.addClass(
+            """
+            package app;
+            public class Greeter {
+                String g(org.springframework.context.MessageSource ms, Greeting code) { return ms.getMessage(code.getKey(), null, null); }
+            }
+            """.trimIndent(),
+        )
+        myFixture.addClass("package app; public enum Color { RED(\"greeting\"); final String css; Color(String css) { this.css = css; } }")
+        myFixture.enableInspections(UnknownMessageKeyInspection())
+        val file = myFixture.configureByText(
+            "Greeting.java",
+            """
+            package app;
+            public enum Greeting {
+                HELLO("greeting", 1), BYE("<warning descr="Message key 'farwell' is not defined in any message bundle">farwell</warning>", 2);
+                private final String key;
+                private final int order;
+                Greeting(String key, int order) { this.key = key; this.order = order; }
+                public String getKey() { return key; }
+            }
+            """.trimIndent(),
+        )
+        myFixture.checkHighlighting(true, false, false)
+        assertEquals(listOf("greeting", "farwell"), keysIn(file))
+        val resolved = PsiTreeUtil.findChildrenOfType(file, PsiLanguageInjectionHost::class.java).first().let { messageReferences(it).single().multiResolve(false) }
+        assertEquals(2, resolved.size)
+        assertEmpty(keysIn(myFixture.findClass("app.Color").containingFile))
+    }
+
+    fun `test a key in a Kotlin enum that reaches getMessage resolves and is completed`() {
+        bundle()
+        myFixture.addFileToProject(
+            "app/Greeter.kt",
+            """
+            package app
+            fun greet(ms: org.springframework.context.MessageSource, code: Greeting): String = ms.getMessage(code.key, null, null)
+            """.trimIndent(),
+        )
+        val file = myFixture.configureByText(
+            "Greeting.kt",
+            """
+            package app
+            enum class Greeting(val key: String, val css: String) { HELLO("greeting", "red"), BYE("<caret>", "blue") }
+            """.trimIndent(),
+        )
+        assertEquals(listOf("greeting"), keysIn(file)) // not "red", and the empty one is still being typed
+        myFixture.completeBasic()
+        assertSameElements(myFixture.lookupElementStrings!!, "greeting", "farewell")
+    }
 }
