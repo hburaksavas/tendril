@@ -4,6 +4,8 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.18.2]
+
 ### Messages
 - A key in an enum constant, `USER_NOT_FOUND("error.user.not-found")`, is a message key when code passes it to `getMessage` (`code.getKey()`, `code.key`): Ctrl+Click to its entries, completion, and a warning when no bundle defines it. Java and Kotlin.
 
