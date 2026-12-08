@@ -4,6 +4,10 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### Messages
+- An empty `messages.properties` (there only so Spring Boot sets up the `MessageSource`) no longer makes every key of the locale files "missing in messages.properties"
+- Only string literals in code and `#{…}` in templates count as using a key: a key such as `1000` is no longer "used" by every `1000` number, identifier or comment in the project
+
 ## [0.18.0]
 
 ### Recordings

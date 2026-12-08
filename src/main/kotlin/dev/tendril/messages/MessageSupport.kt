@@ -195,7 +195,12 @@ class MessageBundleInspection : LocalInspectionTool() {
                 val key = element.unescapedKey ?: return
                 val keyElement = element.firstChild ?: return
 
-                val missing = bundle.files.filter { (_, file) -> file != holder.file.originalFile && file.findPropertyByKey(key) == null }
+                // an empty default file is only there so Spring Boot sets up the MessageSource: not a locale to fill
+                val missing = bundle.files.filter { (locale, file) ->
+                    file != holder.file.originalFile &&
+                        !(locale.isEmpty() && file.properties.isEmpty()) &&
+                        file.findPropertyByKey(key) == null
+                }
                 if (missing.isNotEmpty() && bundle.files.size > 1) {
                     holder.registerProblem(
                         keyElement,

@@ -122,6 +122,49 @@ class MessageBundlesTest : SpringTestCase() {
         )
     }
 
+    fun `test an empty default file is not a locale to fill`() {
+        myFixture.addFileToProject("messages.properties", "# Spring Boot needs it to exist\n")
+        myFixture.addFileToProject("messages_en.properties", "greeting=Hello\n")
+        myFixture.addClass(
+            """
+            package app;
+            public class Greeter { String g(org.springframework.context.MessageSource ms) { return ms.getMessage("greeting", null, null); } }
+            """.trimIndent(),
+        )
+        myFixture.enableInspections(MessageBundleInspection())
+        myFixture.configureByText("messages_tr.properties", "greeting=Merhaba\nfarewell=Hoşça kal\n")
+        assertSameElements(
+            descriptions(),
+            "'farewell' is missing in messages_en.properties",
+            "Message key 'farewell' is not used",
+        )
+    }
+
+    fun `test only string literals and template expressions use a key`() {
+        myFixture.addFileToProject("messages.properties", "1000=Too many\n")
+        myFixture.addClass(
+            """
+            package app;
+            public class Waits {
+                // 1000 in a comment
+                void w() throws Exception { Thread.sleep(1000); int x1000 = 1000; }
+            }
+            """.trimIndent(),
+        )
+        myFixture.addFileToProject("page.html", "<html><p style=\"width: 1000px\">1000</p></html>")
+        assertEmpty(MessageUsages.find(project, "1000"))
+
+        myFixture.addClass(
+            """
+            package app;
+            public class Errors { String e(org.springframework.context.MessageSource ms) { return ms.getMessage("1000", null, null); } }
+            """.trimIndent(),
+        )
+        myFixture.addFileToProject("error.html", "<html><p th:text=\"#{1000}\">x</p></html>")
+        myFixture.addFileToProject("app/Codes.kt", "package app\nval limit = 1000\nval code = \"1000\"\n")
+        assertSameElements(MessageUsages.find(project, "1000").map { it.containingFile.name }, "Errors.java", "error.html", "Codes.kt")
+    }
+
     fun `test an unknown key in code is reported`() {
         bundle()
         myFixture.enableInspections(UnknownMessageKeyInspection())
