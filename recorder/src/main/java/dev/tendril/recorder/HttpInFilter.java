@@ -114,7 +114,7 @@ final class HttpInFilter extends OncePerRequestFilter {
 
         Json event = Json.object()
                 .str("kind", "http_in")
-                .str("project", Config.project()).str("app", Config.instance())
+                .source()
                 .num("time", startedAt)
                 .num("durationMs", millis)
                 .num("flow", flow)

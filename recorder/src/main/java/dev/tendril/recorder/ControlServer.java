@@ -52,12 +52,18 @@ final class ControlServer {
         this.server.start();
         int port = server.getAddress().getPort();
         String name = applicationName(context);
-        // the IDE may start after the application: keep announcing where to reach us, and which application we are
-        hello.scheduleWithFixedDelay(() -> Sender.send(Json.object().str("kind", "hello")
-                .str("project", Config.project()).str("app", Config.instance()).str("name", name)
-                .num("pid", ProcessHandle.current().pid()).num("httpPort", httpPort(context))
-                .num("control", port).str("mocks", Mocks.version()).build()),
-                0, 15, TimeUnit.SECONDS);
+        Config.control(port, name);
+        // the IDE may start after the application: keep announcing where to reach us, and which application we are.
+        // A failure must not end the announcements (a scheduled task that throws never runs again).
+        hello.scheduleWithFixedDelay(() -> {
+            try {
+                Sender.send(Json.object().str("kind", "hello").source()
+                        .num("pid", ProcessHandle.current().pid()).num("httpPort", httpPort(context))
+                        .str("mocks", Mocks.version()).build());
+            } catch (Throwable ignored) {
+                // announce again next time
+            }
+        }, 0, 15, TimeUnit.SECONDS);
     }
 
     /** {@code spring.application.name}, else the simple name of the main class, else "application". */

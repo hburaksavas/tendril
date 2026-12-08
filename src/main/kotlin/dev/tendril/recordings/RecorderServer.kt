@@ -125,25 +125,36 @@ class RecorderServer : Disposable {
         try {
             val sent = exchange.requestHeaders.getFirst("X-Tendril-Token")
             if (!exchange.remoteAddress.address.isLoopbackAddress || sent != RecorderSettings.getInstance().token) {
+                warnOnce("token", "Recorder: refused an event from ${exchange.remoteAddress} (wrong token: the application was started by another IDE or before the token changed)")
                 exchange.sendResponseHeaders(403, -1)
                 return
             }
             val json = JsonParser.parseString(String(exchange.requestBody.readAllBytes(), StandardCharsets.UTF_8)).asJsonObject
             val projectKey = json.get("project")?.takeIf { it.isJsonPrimitive }?.asString
             val store = stores[projectKey] ?: stores.values.singleOrNull()
-            if (store != null) {
+            if (store == null) {
+                warnOnce("project:$projectKey", "Recorder: dropped events of project $projectKey: no open project has that key (open: ${stores.keys})")
+            } else {
+                fun text(name: String) = json.get(name)?.takeIf { it.isJsonPrimitive }?.asString
+                fun number(name: String) = json.get(name)?.takeIf { it.isJsonPrimitive }?.asLong
+                val control = number("control")?.toInt() ?: 0
+                val id = text("app")
                 if (json.get("kind")?.asString == "hello") {
-                    fun text(name: String) = json.get(name)?.takeIf { it.isJsonPrimitive }?.asString
-                    fun number(name: String) = json.get(name)?.takeIf { it.isJsonPrimitive }?.asLong
-                    val control = number("control")?.toInt() ?: 0
                     if (control > 0) {
+                        val known = store.app(id) != null
                         // a recorder that knows mocks reports the version it holds ("" for none)
-                        val app = store.hello(text("app"), text("name"), control, number("httpPort")?.toInt(), number("pid"), text("mocks"))
+                        val app = store.hello(id, text("name"), control, number("httpPort")?.toInt(), number("pid"), text("mocks"))
+                        if (!known) LOG.info("Recorder: ${app.label} connected (pid ${app.pid}, control port $control)")
                         dev.tendril.mocks.MockStore.getInstance(store.project).onHello(app)
                     } else {
                         store.touch(null)
                     }
                 } else {
+                    // every event says where its application listens: it is connected even if its hellos got lost
+                    if (control > 0 && id != null && store.app(id) == null) {
+                        val app = store.hello(id, text("name"), control, null, null, store.lastMocks(id))
+                        LOG.info("Recorder: ${app.label} connected through a recording (control port $control)")
+                    }
                     Recording.fromJson(json)?.let {
                         store.touch(null)
                         store.add(it)
@@ -152,6 +163,7 @@ class RecorderServer : Disposable {
             }
             exchange.sendResponseHeaders(204, -1)
         } catch (e: Exception) {
+            LOG.warn("Recorder: could not handle an event", e)
             runCatching { exchange.sendResponseHeaders(400, -1) }
         } finally {
             exchange.close()
@@ -228,7 +240,14 @@ class RecorderServer : Disposable {
         server?.stop(0)
     }
 
+    private val warned = ConcurrentHashMap.newKeySet<String>()
+
+    private fun warnOnce(key: String, message: String) {
+        if (warned.add(key)) LOG.warn(message)
+    }
+
     companion object {
+        private val LOG = com.intellij.openapi.diagnostic.logger<RecorderServer>()
         private const val PORT_TRIES = 20
         fun getInstance(): RecorderServer = service()
     }

@@ -28,6 +28,23 @@ final class Config {
         return INSTANCE;
     }
 
+    private static volatile int controlPort;
+    private static volatile String name;
+
+    /** Set once the control server listens: every event then says where the IDE reaches this application. */
+    static void control(int port, String applicationName) {
+        controlPort = port;
+        name = applicationName;
+    }
+
+    static int controlPort() {
+        return controlPort;
+    }
+
+    static String name() {
+        return name;
+    }
+
     static boolean enabled() {
         return !port().isEmpty();
     }

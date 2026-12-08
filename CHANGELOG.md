@@ -4,6 +4,11 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### Recordings
+- An application that sends recordings counts as connected even when its periodic announcement did not arrive: every recording says where the IDE reaches it, so the status no longer stays on Waiting while recordings come in, and App Data, Run Now and new messages reach it
+- The recorder keeps announcing the application after a failed announcement instead of stopping for good
+- Problems are no longer silent: the IDE log notes each application that connects and events it refused or could not place (wrong token, unknown project), and the application's console says once when the IDE refused its recordings
+
 ### Messages
 - An empty `messages.properties` (there only so Spring Boot sets up the `MessageSource`) no longer makes every key of the locale files "missing in messages.properties"
 - Only string literals in code and `#{…}` in templates count as using a key: a key such as `1000` is no longer "used" by every `1000` number, identifier or comment in the project

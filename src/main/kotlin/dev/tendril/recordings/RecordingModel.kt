@@ -199,6 +199,9 @@ class RecordingStore(val project: Project) : Disposable {
         return app
     }
 
+    /** The mocks version [id] last reported, also after it went quiet; "" when it never did. */
+    fun lastMocks(id: String): String = apps[id]?.mocks ?: ""
+
     /** The name of the application [id], also shortly after it stopped; null when unknown. */
     fun appName(id: String?): String? = id?.let { apps[it]?.name }
 

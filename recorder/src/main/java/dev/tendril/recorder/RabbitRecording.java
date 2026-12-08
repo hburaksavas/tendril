@@ -75,7 +75,7 @@ final class RabbitRecording implements BeanPostProcessor {
         Json event = Json.object()
                 .str("kind", "message")
                 .str("transport", "rabbit")
-                .str("project", Config.project()).str("app", Config.instance())
+                .source()
                 .num("time", startedAt)
                 .num("durationMs", millis)
                 .num("flow", 0)

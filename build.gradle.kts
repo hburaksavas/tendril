@@ -93,3 +93,12 @@ tasks.processResources {
     dependsOn(recorderJar)
     from(recorderJar.map { it.archiveFile }) { into("recorder") }
 }
+
+// TwoAppsEndToEndTest starts real applications: the recorder's test classes and their Spring Boot class path,
+// without the recorder's own classes (the agent jar brings those, as in a real application)
+val recorderTest = project(":recorder").extensions.getByType<SourceSetContainer>()["test"]
+tasks.test {
+    dependsOn(":recorder:testClasses")
+    val sample = recorderTest.runtimeClasspath.filter { !it.invariantSeparatorsPath.matches(Regex(".*/recorder/build/(classes/java|resources)/main.*")) }
+    jvmArgumentProviders += CommandLineArgumentProvider { listOf("-Dtendril.sample.classpath=" + sample.asPath) }
+}

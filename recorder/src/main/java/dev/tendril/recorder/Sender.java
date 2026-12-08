@@ -15,6 +15,7 @@ final class Sender {
 
     private static final BlockingQueue<String> QUEUE = new ArrayBlockingQueue<>(500);
     private static volatile boolean started;
+    private static volatile boolean warned;
 
     private Sender() {
     }
@@ -67,6 +68,12 @@ final class Sender {
             }
             int status = c.getResponseCode();
             c.disconnect();
+            if (status == 403 && !warned) {
+                // another IDE on this port, or the token changed since the application started: say so once
+                warned = true;
+                System.err.println("[tendril] the IDE on port " + Config.port()
+                        + " refused the recordings: start the application again from the IDE");
+            }
             return status < 500;
         } catch (Exception e) {
             return false;
