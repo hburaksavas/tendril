@@ -4,6 +4,16 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### Recordings
+- Messages the application sends are recorded too: what `RabbitTemplate` publishes (with its exchange and routing key, in the flow of the request that sent it) and what `KafkaTemplate` sends (with the partition and offset the broker gave it, or the error). The Messages tab marks each message sent or received.
+- Spring Boot 3.4 to 4.1 are supported: the recorder's tests run with the libraries of Spring Boot 3.4, 3.5 and 4.1 (Spring Kafka 4, Spring AMQP 4, Jackson 3). A test generated from a recording uses the `@AutoConfigureMockMvc` and Jackson of the project's Spring Boot.
+- After an application context closes, its recordings no longer point the IDE to a control port nothing answers.
+- Messages from `@RabbitListener` methods are recorded again with Spring AMQP 3.x: the recorder looked for the listener advice where Spring AMQP 2.x kept it, and silently recorded nothing.
+- Batch `@KafkaListener` methods are recorded too, and an application's own Kafka interceptor keeps getting its `success`, `failure` and thread-state calls.
+
+### Memory
+- The Spring Boot configuration metadata is read once and shared by every module and IDE window with the same libraries, instead of a copy per module (over a megabyte each).
+
 ## [0.18.2]
 
 ### Messages

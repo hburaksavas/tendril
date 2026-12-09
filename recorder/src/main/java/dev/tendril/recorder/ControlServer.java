@@ -98,6 +98,8 @@ final class ControlServer {
 
     void stop() {
         hello.shutdownNow();
+        // events sent after the context closed must not send the IDE to a port nothing answers any more
+        Config.forgetControl(server.getAddress().getPort());
         server.stop(0);
     }
 

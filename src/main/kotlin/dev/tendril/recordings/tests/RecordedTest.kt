@@ -29,7 +29,16 @@ data class RecordedTest(
     val notes: List<String>,
     /** Classes the stubs mention (return types), imported by name. */
     val imports: Set<String>,
-)
+    /** Where `@AutoConfigureMockMvc` is: [AUTO_CONFIGURE_MOCK_MVC_4] from Spring Boot 4 on. */
+    val autoConfigureMockMvc: String = AUTO_CONFIGURE_MOCK_MVC,
+    /** Jackson 3 (`tools.jackson`, Spring Boot 4) is the application's JSON library, not Jackson 2. */
+    val jackson3: Boolean = false,
+) {
+    companion object {
+        const val AUTO_CONFIGURE_MOCK_MVC = "org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc"
+        const val AUTO_CONFIGURE_MOCK_MVC_4 = "org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc"
+    }
+}
 
 data class MockedClient(val qualifiedName: String, val simpleName: String, val field: String)
 
@@ -60,11 +69,12 @@ object RecordedTestText {
     private val STANDARD = setOf("GET", "POST", "PUT", "PATCH", "DELETE")
 
     private fun commonImports(t: RecordedTest): List<String> = buildList {
-        if (t.stubs.any { s -> s.values.any { it.type != null } }) add("com.fasterxml.jackson.core.type.TypeReference")
-        add("com.fasterxml.jackson.databind.ObjectMapper")
+        val jackson = if (t.jackson3) "tools.jackson" else "com.fasterxml.jackson"
+        if (t.stubs.any { s -> s.values.any { it.type != null } }) add("$jackson.core.type.TypeReference")
+        add("$jackson.databind.ObjectMapper")
         add("org.junit.jupiter.api.Test")
         add("org.springframework.beans.factory.annotation.Autowired")
-        add("org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc")
+        add(t.autoConfigureMockMvc)
         add("org.springframework.boot.test.context.SpringBootTest")
         if (t.httpMethod !in STANDARD) add("org.springframework.http.HttpMethod")
         if (t.stubs.any { s -> s.values.any { it.wrapper == StubValue.Wrapper.RESPONSE_ENTITY } }) add("org.springframework.http.ResponseEntity")

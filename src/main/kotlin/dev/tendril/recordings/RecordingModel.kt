@@ -44,6 +44,8 @@ class Recording(
     val mock: String? = null,
     /** The run of the application that recorded it ([RunningApp.id]); null from recorders before 0.18. */
     val app: String? = null,
+    /** A message the application sent (RabbitTemplate, KafkaTemplate) rather than one a listener received. */
+    val sent: Boolean = false,
 ) {
     companion object {
         fun fromJson(o: JsonObject): Recording? {
@@ -94,6 +96,7 @@ class Recording(
                 }.orEmpty(),
                 mock = o.str("mock"),
                 app = o.str("app"),
+                sent = o.str("direction") == "out",
             )
         }
 

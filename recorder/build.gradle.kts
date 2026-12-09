@@ -62,3 +62,36 @@ tasks.test {
     dependsOn(tasks.jar)
     systemProperty("tendril.recorder.jar", tasks.jar.get().archiveFile.get().asFile.absolutePath)
 }
+
+// The recorder is compiled against one Spring Boot and runs inside applications on others: the same tests run again
+// with the libraries of the oldest and the newest Spring Boot line it supports. `test` runs them all.
+val springBootLines = mapOf("Boot34" to "3.4.13", "Boot41" to "4.1.3")
+springBootLines.forEach { (name, version) ->
+    val runtime = configurations.create("test${name}Runtime")
+    dependencies {
+        runtime(platform("org.springframework.boot:spring-boot-dependencies:$version"))
+        runtime(platform("org.junit:junit-bom:5.11.4"))
+        runtime("org.junit.jupiter:junit-jupiter")
+        runtime("org.junit.platform:junit-platform-launcher")
+        runtime("org.springframework.boot:spring-boot-starter-web")
+        runtime("org.springframework.boot:spring-boot-starter-jdbc")
+        runtime("org.springframework.boot:spring-boot-starter-data-jpa")
+        runtime("com.h2database:h2")
+        runtime("io.github.openfeign:feign-core:13.6")
+        runtime("org.springframework.kafka:spring-kafka")
+        runtime("org.springframework.amqp:spring-rabbit")
+        runtime("org.springframework.data:spring-data-redis")
+        // the tests read the recorded events with Jackson 2; Spring Boot 4 brings Jackson 3 (the recorder uses neither)
+        runtime("com.fasterxml.jackson.core:jackson-databind:2.19.2")
+    }
+    val compat = tasks.register<Test>("test$name") {
+        description = "Runs the recorder tests with the libraries of Spring Boot $version."
+        group = "verification"
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath = sourceSets.test.get().output + sourceSets.main.get().output + runtime
+        useJUnitPlatform()
+        dependsOn(tasks.jar)
+        systemProperty("tendril.recorder.jar", tasks.jar.get().archiveFile.get().asFile.absolutePath)
+    }
+    tasks.test { dependsOn(compat) }
+}

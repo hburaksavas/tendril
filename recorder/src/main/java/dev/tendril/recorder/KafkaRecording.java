@@ -2,17 +2,27 @@ package dev.tendril.recorder;
 
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.header.Header;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.kafka.config.AbstractKafkaListenerContainerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.BatchInterceptor;
 import org.springframework.kafka.listener.RecordInterceptor;
+import org.springframework.kafka.support.ProducerListener;
 
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Records the records @KafkaListener methods receive, keeping an interceptor the application already set. */
+/**
+ * Records the records @KafkaListener methods receive, one by one and in batches, and the ones KafkaTemplate beans
+ * send (once the broker has answered, with the partition and offset, or the error). Interceptors and producer
+ * listeners the application set keep working.
+ */
 @SuppressWarnings({"rawtypes", "unchecked"})
 final class KafkaRecording implements BeanPostProcessor {
 
@@ -20,17 +30,41 @@ final class KafkaRecording implements BeanPostProcessor {
     public Object postProcessBeforeInitialization(Object bean, String beanName) {
         if (bean instanceof AbstractKafkaListenerContainerFactory factory) {
             try {
-                Field field = AbstractKafkaListenerContainerFactory.class.getDeclaredField("recordInterceptor");
-                field.setAccessible(true);
-                RecordInterceptor existing = (RecordInterceptor) field.get(factory);
+                RecordInterceptor existing = (RecordInterceptor) field("recordInterceptor").get(factory);
                 if (!(existing instanceof Recorder)) {
                     factory.setRecordInterceptor(new Recorder(existing));
                 }
             } catch (ReflectiveOperationException | RuntimeException ignored) {
                 // an unexpected Spring Kafka version: record nothing rather than break the application
             }
+            try {
+                BatchInterceptor existing = (BatchInterceptor) field("batchInterceptor").get(factory);
+                if (!(existing instanceof BatchRecorder)) {
+                    factory.setBatchInterceptor(new BatchRecorder(existing));
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                // Spring Kafka before 2.7 has no batch interceptors
+            }
+        }
+        if (bean instanceof KafkaTemplate template) {
+            try {
+                Field field = KafkaTemplate.class.getDeclaredField("producerListener");
+                field.setAccessible(true);
+                ProducerListener existing = (ProducerListener) field.get(template);
+                if (!(existing instanceof SendRecorder)) {
+                    template.setProducerListener(new SendRecorder(existing));
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                // an unexpected Spring Kafka version: record nothing rather than break the application
+            }
         }
         return bean;
+    }
+
+    private static Field field(String name) throws NoSuchFieldException {
+        Field field = AbstractKafkaListenerContainerFactory.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
     }
 
     private static final class Recorder implements RecordInterceptor<Object, Object> {
@@ -43,42 +77,163 @@ final class KafkaRecording implements BeanPostProcessor {
         @Override
         public ConsumerRecord<Object, Object> intercept(ConsumerRecord<Object, Object> record,
                                                         Consumer<Object, Object> consumer) {
-            try {
-                record(record);
-            } catch (RuntimeException ignored) {
-                // recording must never affect the application
-            }
+            safelyRecord(record);
             return next == null ? record : next.intercept(record, consumer);
         }
 
-        private static void record(ConsumerRecord<Object, Object> r) {
+        @Override
+        public void success(ConsumerRecord<Object, Object> record, Consumer<Object, Object> consumer) {
+            if (next != null) next.success(record, consumer);
+        }
+
+        @Override
+        public void failure(ConsumerRecord<Object, Object> record, Exception exception, Consumer<Object, Object> consumer) {
+            if (next != null) next.failure(record, exception, consumer);
+        }
+
+        @Override
+        public void afterRecord(ConsumerRecord<Object, Object> record, Consumer<Object, Object> consumer) {
+            if (next != null) next.afterRecord(record, consumer);
+        }
+
+        @Override
+        public void setupThreadState(Consumer<?, ?> consumer) {
+            if (next != null) next.setupThreadState(consumer);
+        }
+
+        @Override
+        public void clearThreadState(Consumer<?, ?> consumer) {
+            if (next != null) next.clearThreadState(consumer);
+        }
+    }
+
+    private static final class BatchRecorder implements BatchInterceptor<Object, Object> {
+        private final BatchInterceptor<Object, Object> next;
+
+        BatchRecorder(BatchInterceptor<Object, Object> next) {
+            this.next = next;
+        }
+
+        @Override
+        public ConsumerRecords<Object, Object> intercept(ConsumerRecords<Object, Object> records, Consumer<Object, Object> consumer) {
+            for (ConsumerRecord<Object, Object> record : records) {
+                safelyRecord(record);
+            }
+            return next == null ? records : next.intercept(records, consumer);
+        }
+
+        @Override
+        public void success(ConsumerRecords<Object, Object> records, Consumer<Object, Object> consumer) {
+            if (next != null) next.success(records, consumer);
+        }
+
+        @Override
+        public void failure(ConsumerRecords<Object, Object> records, Exception exception, Consumer<Object, Object> consumer) {
+            if (next != null) next.failure(records, exception, consumer);
+        }
+
+        @Override
+        public void setupThreadState(Consumer<?, ?> consumer) {
+            if (next != null) next.setupThreadState(consumer);
+        }
+
+        @Override
+        public void clearThreadState(Consumer<?, ?> consumer) {
+            if (next != null) next.clearThreadState(consumer);
+        }
+    }
+
+    private static final class SendRecorder implements ProducerListener<Object, Object> {
+        private final ProducerListener<Object, Object> next;
+
+        SendRecorder(ProducerListener<Object, Object> next) {
+            this.next = next;
+        }
+
+        @Override
+        public void onSuccess(ProducerRecord<Object, Object> record, RecordMetadata metadata) {
+            safelyRecordSent(record, metadata, null);
+            if (next != null) next.onSuccess(record, metadata);
+        }
+
+        @Override
+        public void onError(ProducerRecord<Object, Object> record, RecordMetadata metadata, Exception exception) {
+            safelyRecordSent(record, metadata, exception);
+            if (next != null) next.onError(record, metadata, exception);
+        }
+    }
+
+    private static void safelyRecordSent(ProducerRecord<Object, Object> r, RecordMetadata metadata, Exception error) {
+        try {
             List<String[]> headers = new ArrayList<>();
             for (Header h : r.headers()) {
                 headers.add(new String[]{h.key(), h.value() == null ? "" : new String(h.value(), StandardCharsets.UTF_8)});
             }
-            Object value = r.value();
             Json event = Json.object()
                     .str("kind", "message")
+                    .str("direction", "out")
                     .str("transport", "kafka")
                     .source()
-                    .num("time", r.timestamp() > 0 ? r.timestamp() : System.currentTimeMillis())
+                    .num("time", r.timestamp() != null ? r.timestamp() : System.currentTimeMillis())
                     .num("durationMs", 0)
                     .num("flow", 0)
                     .str("destination", r.topic())
                     .str("routingKey", r.key() == null ? null : String.valueOf(r.key()))
-                    .num("partition", r.partition())
-                    .num("offset", r.offset())
                     .headers("headers", headers);
-            if (value instanceof byte[] bytes) {
-                event.body("body", bytes, null).bool("replayable", true);
-            } else if (value instanceof String text) {
-                event.body("body", text.getBytes(StandardCharsets.UTF_8), "text/plain").bool("replayable", true);
-            } else if (value != null) {
-                // an object produced by a deserializer: shown for reference, but it cannot be republished faithfully
-                event.str("body", String.valueOf(value)).str("bodyEncoding", "text")
-                        .str("valueType", value.getClass().getName()).bool("replayable", false);
+            if (metadata != null && metadata.hasOffset()) {
+                event.num("partition", metadata.partition()).num("offset", metadata.offset());
+            } else if (r.partition() != null) {
+                event.num("partition", r.partition());
+            }
+            value(event, r.value());
+            if (error != null) {
+                event.str("error", error.getClass().getSimpleName() + ": " + error.getMessage());
             }
             Sender.send(event.build());
+        } catch (RuntimeException ignored) {
+            // recording must never affect the application
+        }
+    }
+
+    private static void safelyRecord(ConsumerRecord<Object, Object> record) {
+        try {
+            record(record);
+        } catch (RuntimeException ignored) {
+            // recording must never affect the application
+        }
+    }
+
+    private static void record(ConsumerRecord<Object, Object> r) {
+        List<String[]> headers = new ArrayList<>();
+        for (Header h : r.headers()) {
+            headers.add(new String[]{h.key(), h.value() == null ? "" : new String(h.value(), StandardCharsets.UTF_8)});
+        }
+        Object value = r.value();
+        Json event = Json.object()
+                .str("kind", "message")
+                .str("transport", "kafka")
+                .source()
+                .num("time", r.timestamp() > 0 ? r.timestamp() : System.currentTimeMillis())
+                .num("durationMs", 0)
+                .num("flow", 0)
+                .str("destination", r.topic())
+                .str("routingKey", r.key() == null ? null : String.valueOf(r.key()))
+                .num("partition", r.partition())
+                .num("offset", r.offset())
+                .headers("headers", headers);
+        value(event, value);
+        Sender.send(event.build());
+    }
+
+    private static void value(Json event, Object value) {
+        if (value instanceof byte[] bytes) {
+            event.body("body", bytes, null).bool("replayable", true);
+        } else if (value instanceof String text) {
+            event.body("body", text.getBytes(StandardCharsets.UTF_8), "text/plain").bool("replayable", true);
+        } else if (value != null) {
+            // an object a (de)serializer turns into bytes: shown for reference, but it cannot be republished faithfully
+            event.str("body", String.valueOf(value)).str("bodyEncoding", "text")
+                    .str("valueType", value.getClass().getName()).bool("replayable", false);
         }
     }
 }

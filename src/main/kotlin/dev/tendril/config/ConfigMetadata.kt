@@ -5,6 +5,7 @@ import com.intellij.openapi.module.Module
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.OrderEnumerator
 import com.intellij.openapi.roots.ProjectRootModificationTracker
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiEnumConstant
 import com.intellij.psi.util.CachedValueProvider
@@ -71,22 +72,28 @@ class MetadataIndex(
 object ConfigMetadata {
     private const val PATH = "META-INF/spring-configuration-metadata.json"
 
-    /** Library metadata plus properties the project defines itself; re-merged when roots or code declarations change. */
+    /**
+     * Library metadata plus properties the project defines itself; re-merged when roots or code declarations change.
+     * Modules with the same libraries share one merged index.
+     */
     fun index(module: Module): MetadataIndex {
         val project = module.project
-        return CachedValuesManager.getManager(project).getCachedValue(module) {
-            val library = libraryIndex(module)
-            val merged = LinkedHashMap(library.properties)
-            for (p in ProjectMetadataFiles.properties(project)) merged.putIfAbsent(p.name, p)
-            for (p in ownProperties(project)) merged.putIfAbsent(p.name, p)
+        val library = libraryIndex(module)
+        val merged = CachedValuesManager.getManager(project).getCachedValue(project) {
             CachedValueProvider.Result.create(
-                MetadataIndex(merged, library.hints, library.properties.isNotEmpty()),
+                java.util.concurrent.ConcurrentHashMap<MetadataIndex, MetadataIndex>(), // by identity: no equals
                 ProjectMetadataFiles.tracker(project),
                 ProjectRootModificationTracker.getInstance(project),
                 dev.tendril.CodeStructureTracker.getInstance(project),
                 TendrilSettings.getInstance(project).tracker,
             )
         }
+        merged[library]?.let { return it }
+        val props = LinkedHashMap(library.properties)
+        for (p in ProjectMetadataFiles.properties(project)) props.putIfAbsent(p.name, p)
+        for (p in ownProperties(project)) props.putIfAbsent(p.name, p)
+        val built = MetadataIndex(props, library.hints, library.properties.isNotEmpty())
+        return merged.putIfAbsent(library, built) ?: built
     }
 
     /** Only what libraries on the classpath describe (no project-defined keys). */
@@ -97,6 +104,12 @@ object ConfigMetadata {
                 ProjectRootModificationTracker.getInstance(module.project),
             )
         }
+
+    /**
+     * Library indexes by the metadata files they were read from, shared by every module and open project with the
+     * same libraries (Spring Boot's own metadata alone takes over a megabyte once read). Kept while a module uses it.
+     */
+    private val shared = com.intellij.util.containers.ContainerUtil.createConcurrentWeakValueMap<String, MetadataIndex>()
 
     private fun ownProperties(project: Project): List<SpringProperty> = ownScan(project).properties
 
@@ -135,10 +148,21 @@ object ConfigMetadata {
     }
 
     private fun load(module: Module): MetadataIndex {
+        val files = OrderEnumerator.orderEntries(module).recursively().classesRoots.mapNotNull { it.findFileByRelativePath(PATH) }
+        return shared(files)
+    }
+
+    internal fun shared(files: List<VirtualFile>): MetadataIndex {
+        val signature = files.joinToString("|") {"${it.url}@${it.timeStamp}:${it.length}" }
+        shared[signature]?.let { return it }
+        val built = read(files)
+        return shared.putIfAbsent(signature, built) ?: built
+    }
+
+    private fun read(files: List<VirtualFile>): MetadataIndex {
         val props = LinkedHashMap<String, SpringProperty>()
         val hints = HashMap<String, List<ValueHint>>()
-        for (root in OrderEnumerator.orderEntries(module).recursively().classesRoots) {
-            val file = root.findFileByRelativePath(PATH) ?: continue
+        for (file in files) {
             try {
                 val json = JsonParser.parseString(String(file.contentsToByteArray(), Charsets.UTF_8)).asJsonObject
                 json.getAsJsonArray("properties")?.forEach { el ->

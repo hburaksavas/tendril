@@ -2,9 +2,12 @@ package dev.tendril.recorder;
 
 import org.aopalliance.aop.Advice;
 import org.aopalliance.intercept.MethodInterceptor;
+import org.springframework.amqp.core.Correlation;
 import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessagePostProcessor;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.config.AbstractRabbitListenerContainerFactory;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 
 import java.lang.reflect.Field;
@@ -14,7 +17,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Records the messages @RabbitListener methods receive. The recorder is added to the advice chain of every listener
+ * Records the messages @RabbitListener methods receive, and the ones RabbitTemplate beans publish (as they leave,
+ * after conversion: the bytes that go to the broker). The recorder is added to the advice chain of every listener
  * container factory, next to whatever advice the application configured (retry, for example).
  */
 final class RabbitRecording implements BeanPostProcessor {
@@ -51,9 +55,7 @@ final class RabbitRecording implements BeanPostProcessor {
     public Object postProcessBeforeInitialization(Object bean, String beanName) {
         if (bean instanceof AbstractRabbitListenerContainerFactory<?> factory) {
             try {
-                Field field = AbstractRabbitListenerContainerFactory.class.getDeclaredField("adviceChain");
-                field.setAccessible(true);
-                Advice[] existing = (Advice[]) field.get(factory);
+                Advice[] existing = (Advice[]) adviceChain(factory.getClass()).get(factory);
                 List<Advice> merged = new ArrayList<>(existing == null ? List.of() : Arrays.asList(existing));
                 if (!merged.contains(RECORDER)) {
                     merged.add(RECORDER);
@@ -66,12 +68,82 @@ final class RabbitRecording implements BeanPostProcessor {
         return bean;
     }
 
-    private static void record(Message message, String error, long startedAt, long millis) {
+    /** Publishing: on the sending thread, so a message sent while handling a request belongs to its flow. */
+    private static final MessagePostProcessor PUBLISHED = new MessagePostProcessor() {
+        @Override
+        public Message postProcessMessage(Message message) {
+            return message;
+        }
+
+        @Override
+        public Message postProcessMessage(Message message, Correlation correlation, String exchange, String routingKey) {
+            try {
+                recordPublished(message, exchange, routingKey);
+            } catch (RuntimeException ignored) {
+                // recording must never affect the application
+            }
+            return message;
+        }
+    };
+
+    @Override
+    public Object postProcessAfterInitialization(Object bean, String beanName) {
+        if (bean instanceof RabbitTemplate template) {
+            try {
+                template.addBeforePublishPostProcessors(PUBLISHED);
+            } catch (RuntimeException | LinkageError ignored) {
+                // an unexpected Spring AMQP version: record nothing rather than break the application
+            }
+        }
+        return bean;
+    }
+
+    private static void recordPublished(Message message, String exchange, String routingKey) {
         MessageProperties p = message.getMessageProperties();
+        String exchangeName = exchange == null ? "" : exchange;
+        Json event = Json.object()
+                .str("kind", "message")
+                .str("direction", "out")
+                .str("transport", "rabbit")
+                .source()
+                .num("time", System.currentTimeMillis())
+                .num("durationMs", 0)
+                .num("flow", Flow.current())
+                // the default exchange routes by queue name: the routing key is where it goes
+                .str("destination", exchangeName.isEmpty() ? routingKey : exchangeName)
+                .str("exchange", exchangeName)
+                .str("routingKey", routingKey)
+                .str("contentType", p.getContentType())
+                .headers("headers", headers(p))
+                .body("body", message.getBody(), p.getContentType())
+                .bool("replayable", true);
+        Sender.send(event.build());
+    }
+
+    private static List<String[]> headers(MessageProperties p) {
         List<String[]> headers = new ArrayList<>();
         for (Map.Entry<String, Object> e : p.getHeaders().entrySet()) {
             headers.add(new String[]{e.getKey(), String.valueOf(e.getValue())});
         }
+        return headers;
+    }
+
+    /** The field moved from AbstractRabbitListenerContainerFactory (2.x) to BaseRabbitListenerContainerFactory (3.x). */
+    private static Field adviceChain(Class<?> type) throws NoSuchFieldException {
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            try {
+                Field field = c.getDeclaredField("adviceChain");
+                field.setAccessible(true);
+                return field;
+            } catch (NoSuchFieldException ignored) {
+                // look in the superclass
+            }
+        }
+        throw new NoSuchFieldException("adviceChain");
+    }
+
+    private static void record(Message message, String error, long startedAt, long millis) {
+        MessageProperties p = message.getMessageProperties();
         Json event = Json.object()
                 .str("kind", "message")
                 .str("transport", "rabbit")
@@ -83,7 +155,7 @@ final class RabbitRecording implements BeanPostProcessor {
                 .str("exchange", p.getReceivedExchange() == null ? "" : p.getReceivedExchange())
                 .str("routingKey", p.getReceivedRoutingKey())
                 .str("contentType", p.getContentType())
-                .headers("headers", headers)
+                .headers("headers", headers(p))
                 .body("body", message.getBody(), p.getContentType())
                 .bool("replayable", true);
         if (error != null) {

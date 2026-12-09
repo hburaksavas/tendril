@@ -32,9 +32,16 @@ final class Config {
     private static volatile String name;
 
     /** Set once the control server listens: every event then says where the IDE reaches this application. */
-    static void control(int port, String applicationName) {
+    static synchronized void control(int port, String applicationName) {
         controlPort = port;
         name = applicationName;
+    }
+
+    /** Forgets the control server on [port], unless another one has taken over (a context restarted in place). */
+    static synchronized void forgetControl(int port) {
+        if (controlPort == port) {
+            control(0, null);
+        }
     }
 
     static int controlPort() {

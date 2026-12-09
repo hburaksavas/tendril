@@ -336,7 +336,7 @@ internal class RecordingPane(
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
         }
         val errorsAction = toggleAction("Errors Only", AllIcons.General.Error, { errorsOnly }) { errorsOnly = it }.apply {
-            templatePresentation.description = if (kind == RecordingKind.MESSAGE) "Show only messages whose listener failed"
+            templatePresentation.description = if (kind == RecordingKind.MESSAGE) "Show only messages whose listener or sending failed"
             else "Show only HTTP 4xx and 5xx responses and failed requests"
         }
         val clear = toolbarOf("TendrilRecordings.$kind", this, errorsAction, clearAction)
@@ -435,7 +435,7 @@ internal class RecordingPane(
 
     /** What the filter field searches: the path (with the host for an outgoing call), or a message's destination. */
     private fun filterText(r: Recording): String = if (kind == RecordingKind.MESSAGE) {
-        listOfNotNull(r.transport, r.destination, r.routingKey, r.exchange).joinToString(" ")
+        listOfNotNull(r.transport, r.destination, r.routingKey, r.exchange, if (r.sent) "sent" else "received").joinToString(" ")
     } else RecordingText.shortUrl(r, kind)
 
     private fun updateNewRecordings() {
@@ -453,6 +453,7 @@ internal class RecordingPane(
             r.routingKey?.takeIf { it.isNotEmpty() && it != r.destination }?.let { Fragment("  $it", Palette.MUTED) },
         )
         p.secondary = buildList {
+            add(Fragment(if (r.sent) "sent   " else "received   ", Palette.MUTED))
             if (r.status != null) add(Fragment("${r.status}", Palette.status(r.status), bold = true))
             else if (r.error != null) add(Fragment("failed", Palette.FAILED, bold = true))
             if (r.durationMs > 0) add(Fragment("   ${r.durationMs} ms", Palette.MUTED))
@@ -477,7 +478,7 @@ internal class RecordingPane(
     private fun emptyHint() = when (kind) {
         RecordingKind.INCOMING -> "Requests the application serves appear here, with their responses."
         RecordingKind.OUTGOING -> "Calls made by Feign clients appear here."
-        RecordingKind.MESSAGE -> "Messages received by @RabbitListener and @KafkaListener appear here."
+        RecordingKind.MESSAGE -> "Messages received by @RabbitListener and @KafkaListener, and sent with RabbitTemplate and KafkaTemplate, appear here."
     }
 
     private fun select() {
@@ -501,6 +502,7 @@ internal class RecordingPane(
         } else {
             if (kind == RecordingKind.MESSAGE) {
                 summary.append("${(r.transport ?: "message").uppercase()}  ", SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, Palette.messageTransport(r.transport)))
+                summary.append(if (r.sent) "sent to " else "received from ", SimpleTextAttributes.GRAYED_ATTRIBUTES)
                 summary.append(r.destination.orEmpty(), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
             } else {
                 summary.append("${r.method}  ", SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, Palette.method(r.method)))
@@ -600,7 +602,8 @@ internal class RecordingPane(
     }
 
     private fun cannotReplay(r: Recording): String = when (kind) {
-        RecordingKind.MESSAGE -> "This message was deserialized into an object, so it cannot be republished as it was."
+        RecordingKind.MESSAGE -> if (r.sent) "This message was sent as an object and serialized afterwards, so it cannot be republished as it was."
+        else "This message was deserialized into an object, so it cannot be republished as it was."
         else -> "The body is binary and cannot be replayed."
     }
 
@@ -689,7 +692,7 @@ internal object RecordingText {
     fun response(r: Recording): String = buildString {
         if (r.kind == RecordingKind.MESSAGE) {
             append(r.body?.let { HttpExecutor.pretty(it) } ?: "No body")
-            r.error?.let { append("\n\nThe listener failed: $it") }
+            r.error?.let { append(if (r.sent) "\n\nSending failed: $it" else "\n\nThe listener failed: $it") }
             return@buildString
         }
         if (r.status == null) {
