@@ -37,7 +37,7 @@ tasks.jar {
 }
 
 dependencies {
-    testImplementation(platform("org.junit:junit-bom:5.11.4"))
+    testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     // ControlServer mentions ApplicationContext in its signature
@@ -70,7 +70,7 @@ springBootLines.forEach { (name, version) ->
     val runtime = configurations.create("test${name}Runtime")
     dependencies {
         runtime(platform("org.springframework.boot:spring-boot-dependencies:$version"))
-        runtime(platform("org.junit:junit-bom:5.11.4"))
+        runtime(platform("org.junit:junit-bom:6.1.3"))
         runtime("org.junit.jupiter:junit-jupiter")
         runtime("org.junit.platform:junit-platform-launcher")
         runtime("org.springframework.boot:spring-boot-starter-web")
