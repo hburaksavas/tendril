@@ -4,6 +4,8 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.19.0]
+
 ### Recordings
 - Messages the application sends are recorded too: what `RabbitTemplate` publishes (with its exchange and routing key, in the flow of the request that sent it) and what `KafkaTemplate` sends (with the partition and offset the broker gave it, or the error). The Messages tab marks each message sent or received.
 - Spring Boot 3.4 to 4.1 are supported: the recorder's tests run with the libraries of Spring Boot 3.4, 3.5 and 4.1 (Spring Kafka 4, Spring AMQP 4, Jackson 3). A test generated from a recording uses the `@AutoConfigureMockMvc` and Jackson of the project's Spring Boot.
