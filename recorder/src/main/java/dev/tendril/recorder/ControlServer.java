@@ -52,12 +52,20 @@ final class ControlServer {
         this.server.start();
         int port = server.getAddress().getPort();
         String name = applicationName(context);
-        // the IDE may start after the application: keep announcing where to reach us, and which application we are
-        hello.scheduleWithFixedDelay(() -> Sender.send(Json.object().str("kind", "hello")
-                .str("project", Config.project()).str("app", Config.instance()).str("name", name)
-                .num("pid", ProcessHandle.current().pid()).num("httpPort", httpPort(context))
-                .num("control", port).str("mocks", Mocks.version()).build()),
-                0, 15, TimeUnit.SECONDS);
+        // the IDE may start after the application: keep announcing where to reach us, and which application we are;
+        // every 15 seconds while the IDE takes the events, every 3 while it does not (recording waits for it)
+        long[] last = {0};
+        hello.scheduleWithFixedDelay(() -> {
+            long now = System.nanoTime();
+            if (Sender.connected() && now - last[0] < TimeUnit.SECONDS.toNanos(15) && last[0] != 0) {
+                return;
+            }
+            last[0] = now;
+            Sender.send(Json.object().str("kind", "hello")
+                    .str("project", Config.project()).str("app", Config.instance()).str("name", name)
+                    .num("pid", ProcessHandle.current().pid()).num("httpPort", httpPort(context))
+                    .num("control", port).str("mocks", Mocks.version()).build());
+        }, 0, 3, TimeUnit.SECONDS);
     }
 
     /** {@code spring.application.name}, else the simple name of the main class, else "application". */
@@ -112,10 +120,33 @@ final class ControlServer {
                 return;
             }
             Map<String, String> form = parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            Mocks.replace(Mocks.parse(form), form.get("version"));
+            Mocks.replace(Mocks.forApplication(Mocks.parse(form), handlers(context)), form.get("version"));
             respond(exchange, 200, "ok");
         } catch (Throwable t) {
             respond(exchange, 400, t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+    }
+
+    /**
+     * {@code Class.method} of every controller method of this application, as recordings name them; null when it has
+     * no Spring MVC or the mappings cannot be read.
+     */
+    static java.util.Set<String> handlers(ApplicationContext context) {
+        try {
+            Class<?> type = Class.forName("org.springframework.web.servlet.handler.AbstractHandlerMethodMapping", false,
+                    context.getClassLoader());
+            java.util.Set<String> out = new java.util.HashSet<>();
+            for (Object mapping : context.getBeansOfType(type).values()) {
+                Object methods = type.getMethod("getHandlerMethods").invoke(mapping);
+                for (Object handler : ((Map<?, ?>) methods).values()) {
+                    if (handler instanceof org.springframework.web.method.HandlerMethod method) {
+                        out.add(method.getBeanType().getSimpleName() + "." + method.getMethod().getName());
+                    }
+                }
+            }
+            return out.isEmpty() ? null : out;
+        } catch (Throwable e) {
+            return null;
         }
     }
 

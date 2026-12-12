@@ -4,6 +4,15 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+### Recordings
+- The recorder costs the application nothing while the IDE is not listening (closed, or behind): requests, Feign calls and messages pass straight through, with no copying, counting or JSON. Recording starts again within a few seconds of the IDE answering
+- While recording, the application's threads only copy what an event needs; the JSON is written on the recorder's own thread. The SQL tab's templates are worked out there too, instead of with two regular expressions on every JDBC execution
+- Events waiting for the IDE hold at most 8 MB; beyond that (or 500 events) new ones are dropped instead of held in memory
+- Events reach the IDE over one kept-open connection, without the delayed-ACK stall that made the recorder fall behind and drop events under load
+- Fixed: with the recorder attached, async endpoints (`CompletableFuture`, `Callable`, `DeferredResult`, `StreamingResponseBody`) answered with an empty body
+- Fixed: the recorder held every response back until it was complete, so server-sent events and other streams reached the client only when they ended (a client waiting on them timed out). Responses now go to the client as the application writes them, with the application's own headers; the recording keeps a copy of the first 64 KB
+- Fixed: an endpoint mock answered in every running application that served its path, so a BFF and the backend it calls (often the same paths) both answered with it. An endpoint mock named after a controller method now answers only in the application that has that method
+
 ## [0.18.0]
 
 ### Recordings

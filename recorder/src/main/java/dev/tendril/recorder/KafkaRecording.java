@@ -52,6 +52,9 @@ final class KafkaRecording implements BeanPostProcessor {
         }
 
         private static void record(ConsumerRecord<Object, Object> r) {
+            if (!Sender.active()) {
+                return; // nobody to record for
+            }
             List<String[]> headers = new ArrayList<>();
             for (Header h : r.headers()) {
                 headers.add(new String[]{h.key(), h.value() == null ? "" : new String(h.value(), StandardCharsets.UTF_8)});

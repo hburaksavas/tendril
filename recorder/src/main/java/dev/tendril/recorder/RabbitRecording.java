@@ -67,6 +67,9 @@ final class RabbitRecording implements BeanPostProcessor {
     }
 
     private static void record(Message message, String error, long startedAt, long millis) {
+        if (!Sender.active()) {
+            return; // nobody to record for
+        }
         MessageProperties p = message.getMessageProperties();
         List<String[]> headers = new ArrayList<>();
         for (Map.Entry<String, Object> e : p.getHeaders().entrySet()) {

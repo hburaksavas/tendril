@@ -61,6 +61,31 @@ final class Mocks {
         version = newVersion == null ? "" : newVersion;
     }
 
+    /** A label naming a controller method, as the IDE writes it: {@code OrderController.get}. */
+    private static final java.util.regex.Pattern HANDLER_LABEL =
+            java.util.regex.Pattern.compile("[A-Za-z_$][\\w$]*\\.[A-Za-z_$][\\w$]*");
+
+    /**
+     * The rules this application should hold. The IDE sends the same set to every running application of the project,
+     * and a BFF often serves the same paths as the backend it calls: an endpoint mock named after a controller method
+     * ({@code OrderController.get}) answers only in the application that has that method. [handlers] are the
+     * {@code Class.method} names of this application's controllers, null when they are not known (then all are kept).
+     */
+    static List<Rule> forApplication(List<Rule> rules, java.util.Set<String> handlers) {
+        if (handlers == null) {
+            return rules;
+        }
+        List<Rule> out = new ArrayList<>();
+        for (Rule rule : rules) {
+            boolean otherApplication = "http".equals(rule.kind) && HANDLER_LABEL.matcher(rule.label).matches()
+                    && !handlers.contains(rule.label);
+            if (!otherApplication) {
+                out.add(rule);
+            }
+        }
+        return out;
+    }
+
     /** The rule answering a Feign call, or null to make the real call. */
     static Rule feign(String configKey, String method, String url, Map<String, Collection<String>> headers, byte[] body) {
         List<Rule> current = rules;

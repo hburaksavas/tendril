@@ -17,6 +17,11 @@ final class Flow {
         return id;
     }
 
+    /** Continues [id] on this thread: the async dispatch that completes a request. */
+    static void resume(long id) {
+        CURRENT.set(id);
+    }
+
     static void end() {
         CURRENT.remove();
     }

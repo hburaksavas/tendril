@@ -43,6 +43,14 @@ class MockedHttpTest {
         System.setProperty("tendril.recorder.port", Integer.toString(receiver.getAddress().getPort()));
         try (var context = (ServletWebServerApplicationContext) SpringApplication.run(TestApplication.class,
                 "--server.port=0", "--server.address=127.0.0.1", "--server.servlet.context-path=/ctx")) {
+            // the IDE sends every application the same set: an endpoint mock of another application is dropped
+            assertTrue(ControlServer.handlers(context).contains("OrderController.get"), ControlServer.handlers(context).toString());
+            var kept = Mocks.forApplication(Mocks.parse(Map.of("count", "3",
+                    "0.kind", "http", "0.label", "OrderController.get", "0.path", "/ctx/orders/{id}",
+                    "1.kind", "http", "1.label", "BffOrderController.get", "1.path", "/ctx/orders/{id}",
+                    "2.kind", "http", "2.label", "/ctx/orders/7", "2.path", "/ctx/orders/7")), ControlServer.handlers(context));
+            assertEquals(List.of("OrderController.get", "/ctx/orders/7"), kept.stream().map(r -> r.label).toList());
+
             Mocks.replace(Mocks.parse(Map.of(
                     "count", "1", "0.kind", "http", "0.label", "OrderController.get", "0.method", "GET",
                     "0.path", "/ctx/orders/{id}", "0.q.mock", "yes", "0.status", "418",

@@ -15,13 +15,21 @@ final class SqlRecording {
     private static final ThreadLocal<SqlRecording> CURRENT = new ThreadLocal<>();
     private static final Pattern SIMPLE_SQL = Pattern.compile("[a-zA-Z0-9_?,.()=*+<>!/%\\s-]+");
     private static final int MAX_GROUPS = 20;
-    private final Map<String, Stats> groups = new LinkedHashMap<>();
+    /** Distinct statement texts counted per request; the rest are counted together. */
+    private static final int MAX_STATEMENTS = 200;
+    /** By statement text: a map lookup on the JDBC thread; the templates are worked out on the sender thread. */
+    private final Map<String, Stats> statements = new LinkedHashMap<>();
     private final Stats other = new Stats();
 
     static SqlRecording begin() {
         SqlRecording recording = new SqlRecording();
         CURRENT.set(recording);
         return recording;
+    }
+
+    /** Continues [recording] on this thread: the async dispatch that completes a request. */
+    static void resume(SqlRecording recording) {
+        CURRENT.set(recording);
     }
 
     static void end() {
@@ -69,16 +77,15 @@ final class SqlRecording {
     }
 
     private void add(String sql, long nanos) {
-        try {
-            String template = displayTemplate(sql);
-            Stats existing = groups.get(template);
-            Stats stats = existing != null ? existing : groups.size() < MAX_GROUPS
-                    ? groups.computeIfAbsent(template, ignored -> new Stats()) : other;
-            stats.count++;
-            stats.nanos += nanos;
-        } catch (RuntimeException ignored) {
-            // Recording must never affect a JDBC call.
+        Stats stats = statements.get(sql);
+        if (stats == null) {
+            stats = statements.size() < MAX_STATEMENTS ? new Stats() : other;
+            if (stats != other) {
+                statements.put(sql, stats);
+            }
         }
+        stats.count++;
+        stats.nanos += nanos;
     }
 
     private static String displayTemplate(String sql) {
@@ -89,11 +96,32 @@ final class SqlRecording {
                 .replaceAll("\\s+", " ").strip();
     }
 
+    /** Groups the statements by template (on the sender thread: this is the costly part) and adds them to [event]. */
     void writeTo(Json event) {
-        if (groups.isEmpty()) return;
+        if (statements.isEmpty() && other.count == 0) return;
+        Map<String, Stats> groups = new LinkedHashMap<>();
+        Stats rest = new Stats();
+        rest.count = other.count;
+        rest.nanos = other.nanos;
+        for (Map.Entry<String, Stats> entry : statements.entrySet()) {
+            String template;
+            try {
+                template = displayTemplate(entry.getKey());
+            } catch (RuntimeException e) {
+                template = "SQL text omitted";
+            }
+            Stats group = groups.get(template);
+            if (group == null && groups.size() < MAX_GROUPS) {
+                group = new Stats();
+                groups.put(template, group);
+            }
+            Stats target = group != null ? group : rest;
+            target.count += entry.getValue().count;
+            target.nanos += entry.getValue().nanos;
+        }
         var summaries = groups.entrySet().stream().map(entry -> entry.getValue().summary(entry.getKey()))
                 .collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
-        if (other.count > 0) summaries.add(other.summary("Other SQL templates"));
+        if (rest.count > 0) summaries.add(rest.summary("Other SQL templates"));
         event.objects("sql", summaries);
     }
 

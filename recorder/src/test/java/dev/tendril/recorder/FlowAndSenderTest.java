@@ -55,6 +55,50 @@ class FlowAndSenderTest {
     }
 
     @Test
+    void recordsNothingWhileTheIdeIsAwayAndStartsAgainWhenItAnswers() throws Exception {
+        int port;
+        try (var probe = new java.net.ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            port = probe.getLocalPort(); // a port nobody listens on once this is closed
+        }
+        System.setProperty("tendril.recorder.port", String.valueOf(port));
+        HttpServer ide = null;
+        try {
+            assertTrue(Sender.active(), "optimistic until an event fails");
+            Sender.send("{\"kind\":\"hello\"}");
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (Sender.active() && System.nanoTime() < deadline) Thread.sleep(20);
+            assertFalse(Sender.active(), "the IDE is away: the recorders pass everything through");
+
+            BlockingQueue<String> received = new LinkedBlockingQueue<>();
+            for (long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5); ide == null; ) {
+                try {
+                    ide = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
+                } catch (java.net.BindException e) {
+                    if (System.nanoTime() > until) throw e;
+                    Thread.sleep(100); // Windows can take a moment to free the port
+                }
+            }
+            ide.createContext("/events", exchange -> {
+                received.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+            });
+            ide.start();
+            Sender.send("{\"kind\":\"hello\"}"); // the announcement goes out even while the IDE is away
+            assertNotNull(received.poll(10, TimeUnit.SECONDS));
+            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!Sender.active() && System.nanoTime() < deadline) Thread.sleep(20);
+            assertTrue(Sender.active(), "the IDE answered: recording starts again");
+
+            for (int i = 0; i < 3; i++) Sender.send(() -> "{\"kind\":\"later\"}", 10); // written on the sender thread
+            for (int i = 0; i < 3; i++) assertEquals("{\"kind\":\"later\"}", received.poll(5, TimeUnit.SECONDS));
+        } finally {
+            if (ide != null) ide.stop(0);
+            System.clearProperty("tendril.recorder.port");
+        }
+    }
+
+    @Test
     void doesNothingWhenNoPortIsConfigured() {
         System.clearProperty("tendril.recorder.port");
         assertFalse(Config.enabled());

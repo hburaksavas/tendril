@@ -12,18 +12,27 @@ final class Json {
             "(\"(?:password|passwd|pwd|secret|client_secret|clientSecret|token|access_token|refresh_token|"
                     + "apiKey|api_key|authorization)\"\\s*:\\s*)\"[^\"]*\"", Pattern.CASE_INSENSITIVE);
 
-    private final StringBuilder out = new StringBuilder("{");
+    private final StringBuilder out;
     private boolean first = true;
 
+    private Json(int capacity) {
+        out = new StringBuilder(capacity).append('{');
+    }
+
     static Json object() {
-        return new Json();
+        return new Json(64);
+    }
+
+    /** An object that will hold about [bytes] of bodies and headers: sized once, not grown by copying. */
+    static Json object(long bytes) {
+        return new Json((int) Math.min(bytes * 4 / 3 + 512, 4L * 1024 * 1024));
     }
 
     Json str(String key, String value) {
         if (value == null) {
             return this;
         }
-        key(key).append(quote(value));
+        appendQuoted(key(key), value);
         return this;
     }
 
@@ -72,7 +81,8 @@ final class Json {
                 sb.append(',');
             }
             firstHeader = false;
-            sb.append('[').append(quote(h[0])).append(',').append(quote(mask(h[0], h[1]))).append(']');
+            appendQuoted(sb.append('['), h[0]).append(',');
+            appendQuoted(sb, mask(h[0], h[1])).append(']');
         }
         sb.append(']');
         return this;
@@ -107,13 +117,24 @@ final class Json {
             out.append(',');
         }
         first = false;
-        return out.append(quote(key)).append(':');
+        return appendQuoted(out, key).append(':');
     }
 
     static String quote(String s) {
-        StringBuilder sb = new StringBuilder(s.length() + 2).append('"');
-        for (int i = 0; i < s.length(); i++) {
+        return appendQuoted(new StringBuilder(s.length() + 2), s).toString();
+    }
+
+    /** [s] as a JSON string, written straight into [sb]: runs without escapes are copied in one go. */
+    static StringBuilder appendQuoted(StringBuilder sb, String s) {
+        sb.append('"');
+        int from = 0;
+        for (int i = 0, n = s.length(); i < n; i++) {
             char c = s.charAt(i);
+            if (c >= 0x20 && c != '"' && c != '\\') {
+                continue;
+            }
+            sb.append(s, from, i);
+            from = i + 1;
             switch (c) {
                 case '"' -> sb.append("\\\"");
                 case '\\' -> sb.append("\\\\");
@@ -121,15 +142,14 @@ final class Json {
                 case '\r' -> sb.append("\\r");
                 case '\t' -> sb.append("\\t");
                 default -> {
-                    if (c < 0x20) {
-                        sb.append(String.format("\\u%04x", (int) c));
-                    } else {
-                        sb.append(c);
-                    }
+                    String hex = Integer.toHexString(c);
+                    sb.append("\\u");
+                    for (int pad = hex.length(); pad < 4; pad++) sb.append('0');
+                    sb.append(hex);
                 }
             }
         }
-        return sb.append('"').toString();
+        return sb.append(s, from, s.length()).append('"');
     }
 
     static boolean isText(String contentType) {

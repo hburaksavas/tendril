@@ -38,6 +38,11 @@ public final class FeignRecording implements Capability {
 
         @Override
         public Response execute(Request request, Request.Options options) throws IOException {
+            if (!Sender.active()) {
+                // nobody to record for: only mocks, and the response is not buffered
+                Mocks.Rule mock = mockFor(request);
+                return mock != null ? answer(mock, request) : delegate.execute(request, options);
+            }
             long startedAt = System.currentTimeMillis();
             long started = System.nanoTime();
             long flow = Flow.current();
@@ -115,37 +120,59 @@ public final class FeignRecording implements Capability {
             return length == null ? 0 : length;
         }
 
-        private void record(Request request, Response response, byte[] body, String error, long flow, long startedAt,
-                            long millis, Mocks.Rule mock) {
-            Json event = Json.object()
-                    .str("kind", "http_out")
-                    .str("project", Config.project()).str("app", Config.instance())
-                    .num("time", startedAt)
-                    .num("durationMs", millis)
-                    .num("flow", flow)
-                    .str("method", request.httpMethod().name())
-                    .str("url", request.url())
-                    .headers("headers", pairs(request.headers()))
-                    .body("body", request.body(), first(request.headers(), "Content-Type"));
+        /**
+         * Takes what the event needs, no more (the bodies cut to what an event keeps, so that the queue does not hold a
+         * large one), and leaves writing the JSON to the sender thread.
+         */
+        private static void record(Request request, Response response, byte[] body, String error, long flow,
+                                   long startedAt, long millis, Mocks.Rule mock) {
+            byte[] requestBody = cut(request.body());
+            byte[] responseBody = cut(body);
+            String method = request.httpMethod().name();
+            String url = request.url();
+            Map<String, Collection<String>> requestHeaders = request.headers();
+            String client = null;
             try {
                 if (request.requestTemplate() != null && request.requestTemplate().methodMetadata() != null) {
-                    event.str("client", request.requestTemplate().methodMetadata().configKey());
+                    client = request.requestTemplate().methodMetadata().configKey();
                 }
             } catch (RuntimeException ignored) {
                 // the config key is only a label
             }
-            if (response != null) {
-                event.num("status", response.status())
-                        .headers("responseHeaders", pairs(response.headers()))
-                        .body("responseBody", body, first(response.headers(), "Content-Type"));
-            }
-            if (error != null) {
-                event.str("error", error);
-            }
-            if (mock != null) {
-                event.str("mock", mock.label.isEmpty() ? mock.id : mock.label);
-            }
-            Sender.send(event.build());
+            String configKey = client;
+            Integer status = response == null ? null : response.status();
+            Map<String, Collection<String>> responseHeaders = response == null ? null : response.headers();
+            long bytes = 1024 + (requestBody == null ? 0 : requestBody.length) + (responseBody == null ? 0 : responseBody.length);
+            Sender.send(() -> {
+                Json event = Json.object(bytes)
+                        .str("kind", "http_out")
+                        .str("project", Config.project()).str("app", Config.instance())
+                        .num("time", startedAt)
+                        .num("durationMs", millis)
+                        .num("flow", flow)
+                        .str("method", method)
+                        .str("url", url)
+                        .headers("headers", pairs(requestHeaders))
+                        .body("body", requestBody, first(requestHeaders, "Content-Type"))
+                        .str("client", configKey);
+                if (status != null) {
+                    event.num("status", status)
+                            .headers("responseHeaders", pairs(responseHeaders))
+                            .body("responseBody", responseBody, first(responseHeaders, "Content-Type"));
+                }
+                if (error != null) {
+                    event.str("error", error);
+                }
+                if (mock != null) {
+                    event.str("mock", mock.label.isEmpty() ? mock.id : mock.label);
+                }
+                return event.build();
+            }, bytes);
+        }
+
+        /** At most one byte more than an event keeps, so that it can still say the body was cut. */
+        private static byte[] cut(byte[] body) {
+            return body == null || body.length <= Config.MAX_BODY + 1 ? body : java.util.Arrays.copyOf(body, Config.MAX_BODY + 1);
         }
 
         private static List<String[]> pairs(Map<String, Collection<String>> headers) {
