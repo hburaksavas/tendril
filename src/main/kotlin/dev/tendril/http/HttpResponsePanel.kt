@@ -194,7 +194,7 @@ internal class HttpResponsePanel(private val project: Project, private val onClo
         status.append("   ${r.millis} ms", SimpleTextAttributes.REGULAR_ATTRIBUTES)
         status.append("   ${size(r.bytes)}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
         val pretty = HttpExecutor.pretty(r.body).take(MAX_BODY)
-        Editors.show(body, pretty, Editors.typeOf(pretty))
+        Editors.show(body, pretty, Editors.typeOf(pretty), "${r.status} response")
         Editors.show(headers, r.headers.joinToString("\n") { "${it.first}: ${it.second}" }, PlainTextFileType.INSTANCE)
         headerCount = r.headers.size
         headerToggle.isVisible = headerCount > 0

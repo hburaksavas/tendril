@@ -262,7 +262,7 @@ internal class ValueDialog(project: Project?, title: String, private val value: 
     init {
         this.title = title
         val pretty = value?.let { ResultExport.prettyJson(it) }
-        Editors.show(field, pretty ?: value ?: "NULL", if (pretty != null) Editors.jsonType() else PlainTextFileType.INSTANCE)
+        Editors.show(field, pretty ?: value ?: "NULL", if (pretty != null) Editors.jsonType() else PlainTextFileType.INSTANCE, title)
         setOKButtonText("Close")
         init()
     }
@@ -276,7 +276,7 @@ internal class ValueDialog(project: Project?, title: String, private val value: 
 }
 
 /** A filter box above a result grid. */
-private fun filterFor(grid: ResultGrid) = SearchTextField(false).apply {
+internal fun filterFor(grid: ResultGrid) = SearchTextField(false).apply {
     textEditor.emptyText.text = "Filter rows"
     addDocumentListener(object : DocumentAdapter() {
         override fun textChanged(e: javax.swing.event.DocumentEvent) = grid.filter(text)
@@ -1011,7 +1011,7 @@ internal class RedisPanel(private val project: Project) : JPanel(BorderLayout())
                 val pretty = if (formatJson) ResultExport.prettyJson(raw) else null
                 // saved back on one line only when it was stored on one line
                 compactOnSave = pretty != null && ResultExport.compactJson(raw) == raw
-                Editors.show(text, pretty ?: raw, if (pretty != null) Editors.jsonType() else Editors.typeOf(raw))
+                Editors.show(text, pretty ?: raw, if (pretty != null) Editors.jsonType() else Editors.typeOf(raw), value.key)
                 text.isViewer = !value.editable
                 body.add(text, BorderLayout.CENTER)
             }

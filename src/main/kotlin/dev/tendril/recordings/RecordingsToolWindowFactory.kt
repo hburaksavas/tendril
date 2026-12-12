@@ -549,13 +549,15 @@ internal class RecordingPane(
             facts.append(line, SimpleTextAttributes.GRAYED_ATTRIBUTES)
         }
         val requestText = r?.let { RecordingText.request(it) }.orEmpty()
+        // a message body is JSON as often as a request's; the type only decides the highlighting
         Editors.show(
             request, requestText,
             if (r != null && kind != RecordingKind.MESSAGE) Editors.typeOf(requestText) else PlainTextFileType.INSTANCE,
+            r?.let { RecordingText.tabTitle(it, if (kind == RecordingKind.MESSAGE) "message" else "request") },
         )
         Editors.show(requestHeaders, r?.let { RecordingText.requestHeaders(it) }.orEmpty(), PlainTextFileType.INSTANCE)
         val body = r?.let { RecordingText.response(it) }.orEmpty()
-        Editors.show(response, body, Editors.typeOf(body))
+        Editors.show(response, body, Editors.typeOf(body), r?.let { RecordingText.tabTitle(it, "response") })
         Editors.show(responseHeaders, r?.let { RecordingText.responseHeaders(it) }.orEmpty(), PlainTextFileType.INSTANCE)
         Editors.show(replay, if (r in replaying) "Sending…" else replayResults[r].orEmpty(), PlainTextFileType.INSTANCE)
         details.setHidden(replay, r == null || (r !in replaying && r !in replayResults))
@@ -679,6 +681,17 @@ private fun replayInBackground(project: Project, recording: Recording, complete:
 
 /** Text for the detail panes, and the conversion of a recording back into a request. */
 internal object RecordingText {
+    /** `GET /orders/7 response`, `orders.created message`: what a JSON tab opened from a recording is called. */
+    fun tabTitle(r: Recording, part: String): String {
+        val what = if (r.kind == RecordingKind.MESSAGE) {
+            r.destination ?: r.transport ?: "message"
+        } else {
+            val path = r.url?.let { url -> runCatching { java.net.URI(url).rawPath }.getOrNull()?.takeIf { it.isNotEmpty() } ?: url }
+            listOfNotNull(r.method, path).joinToString(" ").ifEmpty { "recording" }
+        }
+        return if (r.kind == RecordingKind.MESSAGE && part == "message") what else "$what $part"
+    }
+
     val TIME = SimpleDateFormat("HH:mm:ss")
 
     private val SKIP_ON_REPLAY = setOf("host", "content-length", "connection", "transfer-encoding", "expect", "upgrade", "accept-encoding")

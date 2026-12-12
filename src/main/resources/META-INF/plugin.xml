@@ -257,6 +257,32 @@
                 text="Add Recorder to Run Configuration…"
                 description="Switch the Tendril recorder on or off for an Application, Spring Boot, Maven or other run configuration"
                 icon="AllIcons.General.Add"/>
+        <group id="Tendril.JsonConversions" class="dev.tendril.json.JsonConversionsGroup"
+               text="JSON Conversions" popup="true" icon="AllIcons.Actions.Refresh">
+            <add-to-group group-id="EditorPopupMenu" anchor="first"/>
+        </group>
+        <group id="Tendril.JsonPathAndValue" class="dev.tendril.json.JsonPathAndValueGroup"
+               text="JSON Path and Value" popup="true" icon="AllIcons.Json.Object">
+            <add-to-group group-id="EditorPopupMenu" anchor="first"/>
+        </group>
+        <action id="Tendril.OpenJsonArrayAsTable" class="dev.tendril.json.OpenJsonArrayAsTableAction"
+                text="Open Array as Table"
+                description="Show the JSON array the caret is in (or the file) as rows and columns: sort, filter, copy as CSV / TSV / JSON"
+                icon="AllIcons.Nodes.DataTables">
+            <add-to-group group-id="EditorPopupMenu" anchor="first"/>
+        </action>
+        <action id="Tendril.OpenEmbeddedJson" class="dev.tendril.json.OpenEmbeddedJsonAction"
+                text="Open Embedded JSON"
+                description="Open the JSON held in this string (also Base64 or hex) in a tab; editing the tab writes it back escaped"
+                icon="AllIcons.Json.Object">
+            <add-to-group group-id="EditorPopupMenu" anchor="first"/>
+        </action>
+        <action id="Tendril.CreateDtoFromJson" class="dev.tendril.json.CreateDtoFromJsonFileAction"
+                text="Create DTO from JSON…"
+                description="Write a Java record, Lombok class or Kotlin data class that fits this JSON (the selection, or the whole file)"
+                icon="AllIcons.Nodes.Record">
+            <add-to-group group-id="EditorPopupMenu" anchor="first"/>
+        </action>
         <action id="Tendril.ToggleRecording" class="dev.tendril.recordings.ToggleRecordingAction"
                 text="Pause Recording"
                 description="Switch recording off or on in the running applications of the project (mocks still answer)"

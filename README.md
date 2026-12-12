@@ -11,7 +11,7 @@ Spring Boot tooling for IntelliJ IDEA that works without an Ultimate subscriptio
 | **HTTP client** | `.http` files with a run arrow per request, or send straight from an endpoint or a Feign call; `{{variables}}`, `http-client.env.json` |
 | **Running application** | Actuator window (health, beans, mappings, env, loggers, conditions); Scheduled Tasks window with next and last runs and Run Now; Recordings of incoming requests, Feign calls and Rabbit/Kafka input, with replay, paused and resumed while the application runs; mocked responses for Feign clients and endpoints; links and fixes in the "APPLICATION FAILED TO START" report; logger names in the console go to the class and change its level |
 
-See [CHANGELOG.md](CHANGELOG.md) for what each release contains.
+See [CHANGELOG.md](CHANGELOG.md) for what each release contains and [ROADMAP.md](ROADMAP.md) for what is planned.
 
 ## Requirements
 
