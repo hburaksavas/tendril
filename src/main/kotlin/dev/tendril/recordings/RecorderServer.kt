@@ -138,8 +138,10 @@ class RecorderServer : Disposable {
                     val control = number("control")?.toInt() ?: 0
                     if (control > 0) {
                         // a recorder that knows mocks reports the version it holds ("" for none)
-                        val app = store.hello(text("app"), text("name"), control, number("httpPort")?.toInt(), number("pid"), text("mocks"))
+                        val recording = json.get("recording")?.takeIf { it.isJsonPrimitive }?.asBoolean
+                        val app = store.hello(text("app"), text("name"), control, number("httpPort")?.toInt(), number("pid"), text("mocks"), recording)
                         dev.tendril.mocks.MockStore.getInstance(store.project).onHello(app)
+                        RecordingSwitch.getInstance(store.project).onHello(app)
                     } else {
                         store.touch(null)
                     }
@@ -207,6 +209,10 @@ class RecorderServer : Disposable {
         check(port > 0 && RecorderAgent.isConnected(project)) { "The application is not connected. Start it with the recorder first." }
         post(port, path, form, timeoutSeconds)
     }
+
+    /** Switches recording on or off in the application listening on [controlPort]; answers whether it records now. */
+    fun switchRecording(controlPort: Int, on: Boolean): Boolean =
+        post(controlPort, "/recording", listOf("on" to on.toString()), 5) == "on"
 
     private fun post(port: Int, path: String, form: List<Pair<String, String>>, timeoutSeconds: Long = 20): String {
         val body = form.joinToString("&") { (k, v) ->

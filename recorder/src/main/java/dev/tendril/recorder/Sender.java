@@ -44,7 +44,19 @@ final class Sender {
      * another. While false the recorders pass requests, calls and messages straight through.
      */
     static boolean active() {
-        return connected() && QUEUED_EVENTS.get() < MAX_EVENTS && QUEUED_BYTES.get() < MAX_BYTES;
+        return !paused && connected() && QUEUED_EVENTS.get() < MAX_EVENTS && QUEUED_BYTES.get() < MAX_BYTES;
+    }
+
+    /** Recording switched off from the IDE: the recorders pass everything through, as while the IDE is away. */
+    private static volatile boolean paused;
+
+    /** Whether the IDE switched recording off; mocks still answer. */
+    static boolean paused() {
+        return paused;
+    }
+
+    static void pause(boolean value) {
+        paused = value;
     }
 
     /** Whether the IDE took the last event, or the port changed since it did not. */

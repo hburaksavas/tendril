@@ -18,7 +18,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Lets the IDE act inside the application: it republishes a recorded message through the application's own
+ * Lets the IDE act inside the application: it switches recording on and off, republishes a recorded message through the application's own
  * RabbitTemplate / KafkaTemplate, sends new messages written in the IDE, runs a {@code @Scheduled} method now
  * ({@link ScheduledRun}), sets the mocked responses ({@link Mocks}), and queries the
  * application's database ({@link SqlConsole}, {@link JpqlConsole}) and Redis ({@link RedisBrowser}). It listens on the loopback interface only and every call needs the shared token.
@@ -38,6 +38,7 @@ final class ControlServer {
         this.server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         this.server.createContext("/replay", this::replay);
         this.server.createContext("/mocks", this::mocks);
+        this.server.createContext("/recording", this::recording);
         this.server.createContext("/send", this::send);
         this.server.createContext("/run-scheduled", this::runScheduled);
         this.server.createContext("/sql", exchange -> answer(exchange, "a JDBC DataSource", form -> SqlConsole.run(context, form)));
@@ -64,7 +65,7 @@ final class ControlServer {
             Sender.send(Json.object().str("kind", "hello")
                     .str("project", Config.project()).str("app", Config.instance()).str("name", name)
                     .num("pid", ProcessHandle.current().pid()).num("httpPort", httpPort(context))
-                    .num("control", port).str("mocks", Mocks.version()).build());
+                    .num("control", port).str("mocks", Mocks.version()).bool("recording", !Sender.paused()).build());
         }, 0, 3, TimeUnit.SECONDS);
     }
 
@@ -150,7 +151,26 @@ final class ControlServer {
         }
     }
 
-    /** Sends a new message written in the IDE to a topic or queue; answers with where it went. */
+    /** Switches recording on ({@code on=true}) or off ({@code on=false}); answers the state it is in now. */
+    private void recording(HttpExchange exchange) throws IOException {
+        try {
+            if (!authorized(exchange)) {
+                return;
+            }
+            Map<String, String> form = parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            String on = form.get("on");
+            if ("true".equals(on) || "false".equals(on)) {
+                Sender.pause(!Boolean.parseBoolean(on));
+            } else if (on != null) {
+                throw new IllegalArgumentException("on must be true or false");
+            }
+            respond(exchange, 200, Sender.paused() ? "off" : "on");
+        } catch (Throwable t) {
+            respond(exchange, 400, t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+    }
+
+        /** Sends a new message written in the IDE to a topic or queue; answers with where it went. */
     private void send(HttpExchange exchange) throws IOException {
         try {
             if (!authorized(exchange)) {

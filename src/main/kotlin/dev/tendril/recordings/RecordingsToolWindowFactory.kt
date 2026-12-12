@@ -112,7 +112,9 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
             isOpaque = false
             border = JBUI.Borders.emptyLeft(8)
             add(statuses[index], BorderLayout.CENTER)
-            add(toolbarOf("TendrilRecordingsSetup", this@RecordingsPanel, chooser, setup), BorderLayout.EAST)
+            val toggle = ActionManager.getInstance().getAction("Tendril.ToggleRecording")
+            val actions = listOfNotNull(toggle, chooser, setup).toTypedArray()
+            add(toolbarOf("TendrilRecordingsSetup", this@RecordingsPanel, *actions), BorderLayout.EAST)
         }
         tabs.addIconTab("Incoming", TendrilIcons.Incoming, "Incoming requests", panes.getValue(RecordingKind.INCOMING), side(0))
         tabs.addIconTab("Outgoing", TendrilIcons.Outgoing, "Outgoing calls", panes.getValue(RecordingKind.OUTGOING), side(1))
@@ -146,11 +148,23 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
         val port = RecorderServer.getInstance().port
         val apps = if (port != 0) store.connectedApps() else emptyList()
         val connected = apps.isNotEmpty()
+        val switch = RecordingSwitch.getInstance(project)
+        val paused = port != 0 && !switch.on
+        // a recorder from before the switch keeps recording: say which, as the switch cannot reach it
+        val unswitchable = if (paused) switch.unswitchable() else emptyList()
         statuses.forEach { status ->
             status.clear()
-            status.icon = dev.tendril.ui.Dot(if (port == 0) Palette.FAILED else if (connected) Palette.OK else Palette.MUTED)
+            status.icon = dev.tendril.ui.Dot(
+                when {
+                    port == 0 -> Palette.FAILED
+                    paused -> Palette.REDIRECT
+                    connected -> Palette.OK
+                    else -> Palette.MUTED
+                },
+            )
             val word = when {
                 port == 0 -> "Not listening"
+                paused -> "Paused"
                 apps.size > 1 -> "${apps.size} connected"
                 connected -> "Connected"
                 else -> "Waiting"
@@ -158,6 +172,12 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
             status.append(word, SimpleTextAttributes.GRAYED_ATTRIBUTES)
             status.toolTipText = when {
                 port == 0 -> "The IDE could not open the recorder port; see the recorder settings"
+                paused -> buildString {
+                    append("Recording is paused")
+                    if (connected) append(" in ${apps.joinToString { it.label }}")
+                    append(": requests, calls and messages pass straight through and nothing is recorded. Mocks still answer.")
+                    if (unswitchable.isNotEmpty()) append(" Restart ${unswitchable.joinToString { it.label }} to pause it: its recorder is older and still records.")
+                }
                 apps.size > 1 -> "Connected to the recorder on port $port: ${apps.joinToString { it.label }}"
                 connected -> "${apps.single().label} is connected to the recorder on port $port"
                 else -> "Waiting for an application started with the recorder (port $port)"

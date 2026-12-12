@@ -257,6 +257,10 @@
                 text="Add Recorder to Run Configuration…"
                 description="Switch the Tendril recorder on or off for an Application, Spring Boot, Maven or other run configuration"
                 icon="AllIcons.General.Add"/>
+        <action id="Tendril.ToggleRecording" class="dev.tendril.recordings.ToggleRecordingAction"
+                text="Pause Recording"
+                description="Switch recording off or on in the running applications of the project (mocks still answer)"
+                icon="AllIcons.Actions.Pause"/>
         <action id="Tendril.RunQueryInApp" class="dev.tendril.appdata.RunQueryInAppAction"
                 text="Run Query in App" description="Run this query (@Query, @NamedQuery, createQuery, JdbcTemplate, JdbcClient) in the running application (needs the recorder; read-only unless writes are allowed)"
                 icon="AllIcons.Actions.Execute">

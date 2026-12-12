@@ -5,6 +5,7 @@ All notable changes to Tendril. The section of the version being built becomes t
 ## [Unreleased]
 
 ### Recordings
+- New "Pause Recording" / "Resume Recording" in the Recordings tab row (and Find Action, so it can have a shortcut): switches recording off and on in every running application of the project at once, without a restart. While paused the recorder passes everything straight through and costs the application nothing; mocks still answer. An application that starts or restarts while paused is paused as it connects. The status reads "Paused", and names any application whose recorder is too old to be switched
 - The recorder costs the application nothing while the IDE is not listening (closed, or behind): requests, Feign calls and messages pass straight through, with no copying, counting or JSON. Recording starts again within a few seconds of the IDE answering
 - While recording, the application's threads only copy what an event needs; the JSON is written on the recorder's own thread. The SQL tab's templates are worked out there too, instead of with two regular expressions on every JDBC execution
 - Events waiting for the IDE hold at most 8 MB; beyond that (or 500 events) new ones are dropped instead of held in memory

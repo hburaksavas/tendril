@@ -121,6 +121,8 @@ data class RunningApp(
     val lastContact: Long = System.currentTimeMillis(),
     /** The version of the mocks it holds ("" for none); null when its recorder cannot mock. */
     val mocks: String? = null,
+    /** Whether it records (false: switched off from the IDE); null when its recorder cannot be switched. */
+    val recording: Boolean? = null,
 ) {
     /** `order-service :8081`, or the name alone. */
     val label: String get() = name + (httpPort?.let { " :$it" } ?: "")
@@ -179,7 +181,7 @@ class RecordingStore(val project: Project) : Disposable {
      * An application announced itself: [id] is its run (null for recorders before 0.18, which are told apart by
      * their control port), [mocks] the version of the mocks it holds.
      */
-    fun hello(id: String?, name: String?, controlPort: Int, httpPort: Int?, pid: Long?, mocks: String?): RunningApp {
+    fun hello(id: String?, name: String?, controlPort: Int, httpPort: Int?, pid: Long?, mocks: String?, recording: Boolean? = null): RunningApp {
         val now = System.currentTimeMillis()
         val key = id?.takeIf { it.isNotEmpty() } ?: "port:$controlPort"
         val app = apps.compute(key) { _, old ->
@@ -192,12 +194,22 @@ class RecordingStore(val project: Project) : Disposable {
                 firstSeen = old?.firstSeen ?: now,
                 lastContact = now,
                 mocks = mocks,
+                recording = recording,
             )
         }!!
         lastContact = now
         listeners.forEach { it() }
         return app
     }
+
+    /** The application [id] switched recording on or off, as it answered. */
+    fun recordingSwitched(id: String, on: Boolean) {
+        apps.computeIfPresent(id) { _, app -> app.copy(recording = on) }
+        listeners.forEach { it() }
+    }
+
+    /** Tells the listeners that something they show changed (such as the recording switch). */
+    fun changed() = listeners.forEach { it() }
 
     /** The name of the application [id], also shortly after it stopped; null when unknown. */
     fun appName(id: String?): String? = id?.let { apps[it]?.name }
