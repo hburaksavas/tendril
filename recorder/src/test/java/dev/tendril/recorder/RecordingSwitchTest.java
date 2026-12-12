@@ -6,7 +6,6 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
-import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -47,14 +46,14 @@ class RecordingSwitchTest {
         ide.start();
         System.setProperty("tendril.recorder.port", Integer.toString(ide.getAddress().getPort()));
         System.setProperty("tendril.recorder.token", "switch-token");
-        try (var context = (ServletWebServerApplicationContext) SpringApplication.run(TestApplication.class,
+        try (var context = SpringApplication.run(TestApplication.class,
                 "--server.port=0", "--server.address=127.0.0.1")) {
             JsonNode hello = hellos.poll(10, TimeUnit.SECONDS);
             assertNotNull(hello);
             assertTrue(hello.path("recording").asBoolean(), "an application starts recording");
             int control = hello.path("control").asInt();
             HttpClient client = HttpClient.newHttpClient();
-            String base = "http://127.0.0.1:" + context.getWebServer().getPort();
+            String base = "http://127.0.0.1:" + context.getEnvironment().getProperty("local.server.port");
 
             assertEquals("real", get(client, base + "/thing"));
             assertNotNull(requests.poll(5, TimeUnit.SECONDS), "recorded while on");

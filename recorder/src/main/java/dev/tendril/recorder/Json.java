@@ -28,6 +28,19 @@ final class Json {
         return new Json((int) Math.min(bytes * 4 / 3 + 512, 4L * 1024 * 1024));
     }
 
+    /**
+     * Which application sent the event and where the IDE reaches it: on every event, so any of them makes the
+     * application known to the IDE, not only the periodic hello.
+     */
+    Json source() {
+        str("project", Config.project()).str("app", Config.instance());
+        int control = Config.controlPort();
+        if (control > 0) {
+            num("control", control).str("name", Config.name());
+        }
+        return this;
+    }
+
     Json str(String key, String value) {
         if (value == null) {
             return this;

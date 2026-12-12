@@ -11,12 +11,40 @@ All notable changes to Tendril. The section of the version being built becomes t
 - Events waiting for the IDE hold at most 8 MB; beyond that (or 500 events) new ones are dropped instead of held in memory
 - Events reach the IDE over one kept-open connection, without the delayed-ACK stall that made the recorder fall behind and drop events under load
 - Feign responses are no longer read into memory by the recorder: they go back to the caller as they came, and the recording keeps a copy of the first 64 KB the caller reads (sent once the body is read or closed). Streamed responses (`Response`, `InputStream`) reach the caller as they arrive
-- Received Rabbit and Kafka messages are copied when they arrive and written as JSON on the recorder's thread, not the listener's
+- Rabbit and Kafka messages, received and sent, are copied when they pass and written as JSON on the recorder's thread, not the listener's or sender's
 - SQL recording no longer goes through reflection for every call on a prepared statement (`setInt`, `setString`, ...): about 24 bytes and 0.2 µs per statement, from 160 bytes and 0.5 µs
 - The HTTP filter no longer uses Spring's `OncePerRequestFilter` (which builds an attribute name and sets an attribute on every request): with nothing to record and nothing mocked it does not look at the request at all. `RecorderFootprintTest` fails if the idle recorder starts allocating on the application's threads again
 - Fixed: with the recorder attached, async endpoints (`CompletableFuture`, `Callable`, `DeferredResult`, `StreamingResponseBody`) answered with an empty body
 - Fixed: the recorder held every response back until it was complete, so server-sent events and other streams reached the client only when they ended (a client waiting on them timed out). Responses now go to the client as the application writes them, with the application's own headers; the recording keeps a copy of the first 64 KB
 - Fixed: an endpoint mock answered in every running application that served its path, so a BFF and the backend it calls (often the same paths) both answered with it. An endpoint mock named after a controller method now answers only in the application that has that method
+
+## [0.19.0]
+
+### Recordings
+- Messages the application sends are recorded too: what `RabbitTemplate` publishes (with its exchange and routing key, in the flow of the request that sent it) and what `KafkaTemplate` sends (with the partition and offset the broker gave it, or the error). The Messages tab marks each message sent or received.
+- Spring Boot 3.4 to 4.1 are supported: the recorder's tests run with the libraries of Spring Boot 3.4, 3.5 and 4.1 (Spring Kafka 4, Spring AMQP 4, Jackson 3). A test generated from a recording uses the `@AutoConfigureMockMvc` and Jackson of the project's Spring Boot.
+- After an application context closes, its recordings no longer point the IDE to a control port nothing answers.
+- Messages from `@RabbitListener` methods are recorded again with Spring AMQP 3.x: the recorder looked for the listener advice where Spring AMQP 2.x kept it, and silently recorded nothing.
+- Batch `@KafkaListener` methods are recorded too, and an application's own Kafka interceptor keeps getting its `success`, `failure` and thread-state calls.
+
+### Memory
+- The Spring Boot configuration metadata is read once and shared by every module and IDE window with the same libraries, instead of a copy per module (over a megabyte each).
+
+## [0.18.2]
+
+### Messages
+- A key in an enum constant, `USER_NOT_FOUND("error.user.not-found")`, is a message key when code passes it to `getMessage` (`code.getKey()`, `code.key`): Ctrl+Click to its entries, completion, and a warning when no bundle defines it. Java and Kotlin.
+
+## [0.18.1]
+
+### Recordings
+- An application that sends recordings counts as connected even when its periodic announcement did not arrive: every recording says where the IDE reaches it, so the status no longer stays on Waiting while recordings come in, and App Data, Run Now and new messages reach it
+- The recorder keeps announcing the application after a failed announcement instead of stopping for good
+- Problems are no longer silent: the IDE log notes each application that connects and events it refused or could not place (wrong token, unknown project), and the application's console says once when the IDE refused its recordings
+
+### Messages
+- An empty `messages.properties` (there only so Spring Boot sets up the `MessageSource`) no longer makes every key of the locale files "missing in messages.properties"
+- Only string literals in code and `#{…}` in templates count as using a key: a key such as `1000` is no longer "used" by every `1000` number, identifier or comment in the project
 
 ## [0.18.0]
 

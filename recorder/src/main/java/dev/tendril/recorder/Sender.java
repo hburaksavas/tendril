@@ -148,6 +148,8 @@ final class Sender {
      * written in two parts waits for the IDE's delayed ACK, and the sender falls behind), and the connection kept for
      * the next event.
      */
+    private static volatile boolean warned;
+
     private static boolean post(String json) {
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
         String port = Config.port();
@@ -172,6 +174,12 @@ final class Sender {
                 out.flush();
                 int status = readAnswer();
                 // 403: another IDE (or token) holds the port; 404: something else listens there
+                if (status == 403 && !warned) {
+                    // another IDE on this port, or the token changed since the application started: say so once
+                    warned = true;
+                    System.err.println("[tendril] the IDE on port " + Config.port()
+                            + " refused the recordings: start the application again from the IDE");
+                }
                 return status < 500 && status != 403 && status != 404;
             } catch (Exception e) {
                 close();

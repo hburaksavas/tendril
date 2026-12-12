@@ -90,6 +90,11 @@ object RecordedTests {
         val scope = module.getModuleWithDependenciesAndLibrariesScope(true)
         val facade = JavaPsiFacade.getInstance(project)
         val mockAnnotation = if (facade.findClass(MOCKITO_BEAN, scope) != null) MOCKITO_BEAN else MOCK_BEAN
+        // Spring Boot 4 moved @AutoConfigureMockMvc and configures Jackson 3 (tools.jackson) instead of Jackson 2
+        val mockMvc = RecordedTest.AUTO_CONFIGURE_MOCK_MVC_4.takeIf { facade.findClass(it, scope) != null }
+            ?: RecordedTest.AUTO_CONFIGURE_MOCK_MVC
+        val jackson3 = facade.findClass("tools.jackson.databind.ObjectMapper", scope) != null &&
+            facade.findClass("com.fasterxml.jackson.databind.ObjectMapper", scope) == null
         val imports = sortedSetOf<String>()
         val (clients, stubs) = stubsFor(project, r, outgoing, kotlin, imports)
 
@@ -105,7 +110,7 @@ object RecordedTests {
             RecordedTest(
                 kotlin = kotlin, packageName = packageName, className = className,
                 testName = testName(handler.name, r.method ?: "GET", uri.rawPath ?: "/", status, kotlin),
-                mockAnnotation = mockAnnotation, httpMethod = (r.method ?: "GET").uppercase(), uri = target,
+                mockAnnotation = mockAnnotation, autoConfigureMockMvc = mockMvc, jackson3 = jackson3, httpMethod = (r.method ?: "GET").uppercase(), uri = target,
                 contextPath = contextPath, headers = headers, maskedHeaders = masked, contentType = contentType,
                 body = r.body?.takeIf { it.isNotEmpty() }?.let { HttpExecutor.pretty(it) }, status = status,
                 responseBody = responseBody?.let { if (json) HttpExecutor.pretty(it) else it }, responseIsJson = json,

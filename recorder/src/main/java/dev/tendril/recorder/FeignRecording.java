@@ -144,7 +144,7 @@ public final class FeignRecording implements Capability {
             Sender.send(() -> {
                 Json event = Json.object(bytes)
                         .str("kind", "http_out")
-                        .str("project", Config.project()).str("app", Config.instance())
+                        .source()
                         .num("time", call.startedAt())
                         .num("durationMs", millis)
                         .num("flow", call.flow())

@@ -23,6 +23,20 @@ class JsonTest {
     }
 
     @Test
+    void everyEventSaysWhereTheIdeReachesItsApplication() {
+        String before = Json.object().source().build();
+        assertFalse(before.contains("\"control\""), before);
+        Config.control(45678, "orders");
+        try {
+            String json = Json.object().str("kind", "http_in").source().build();
+            assertTrue(json.contains("\"app\":\"" + Config.instance() + "\""), json);
+            assertTrue(json.contains("\"control\":45678,\"name\":\"orders\""), json);
+        } finally {
+            Config.control(0, null);
+        }
+    }
+
+    @Test
     void masksSensitiveHeaders() {
         List<String[]> headers = Arrays.asList(
                 new String[]{"Authorization", "Bearer abc"},

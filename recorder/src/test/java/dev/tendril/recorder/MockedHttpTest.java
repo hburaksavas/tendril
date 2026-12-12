@@ -6,7 +6,6 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
-import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -41,7 +40,7 @@ class MockedHttpTest {
         });
         receiver.start();
         System.setProperty("tendril.recorder.port", Integer.toString(receiver.getAddress().getPort()));
-        try (var context = (ServletWebServerApplicationContext) SpringApplication.run(TestApplication.class,
+        try (var context = SpringApplication.run(TestApplication.class,
                 "--server.port=0", "--server.address=127.0.0.1", "--server.servlet.context-path=/ctx")) {
             // the IDE sends every application the same set: an endpoint mock of another application is dropped
             assertTrue(ControlServer.handlers(context).contains("OrderController.get"), ControlServer.handlers(context).toString());
@@ -56,7 +55,7 @@ class MockedHttpTest {
                     "0.path", "/ctx/orders/{id}", "0.q.mock", "yes", "0.status", "418",
                     "0.rh.0", "Content-Type: application/json", "0.rh.1", "X-Mocked: 1", "0.body", "{\"id\":\"mocked\"}")), "v1");
             HttpClient client = HttpClient.newHttpClient();
-            String base = "http://127.0.0.1:" + context.getWebServer().getPort() + "/ctx/orders/7";
+            String base = "http://127.0.0.1:" + context.getEnvironment().getProperty("local.server.port") + "/ctx/orders/7";
 
             HttpResponse<String> mocked = client.send(HttpRequest.newBuilder(URI.create(base + "?mock=yes")).build(),
                     HttpResponse.BodyHandlers.ofString());

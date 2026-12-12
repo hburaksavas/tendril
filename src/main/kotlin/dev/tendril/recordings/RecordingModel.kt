@@ -44,6 +44,8 @@ class Recording(
     val mock: String? = null,
     /** The run of the application that recorded it ([RunningApp.id]); null from recorders before 0.18. */
     val app: String? = null,
+    /** A message the application sent (RabbitTemplate, KafkaTemplate) rather than one a listener received. */
+    val sent: Boolean = false,
 ) {
     companion object {
         fun fromJson(o: JsonObject): Recording? {
@@ -94,6 +96,7 @@ class Recording(
                 }.orEmpty(),
                 mock = o.str("mock"),
                 app = o.str("app"),
+                sent = o.str("direction") == "out",
             )
         }
 
@@ -194,7 +197,7 @@ class RecordingStore(val project: Project) : Disposable {
                 firstSeen = old?.firstSeen ?: now,
                 lastContact = now,
                 mocks = mocks,
-                recording = recording,
+                recording = recording ?: old?.recording, // a recording says nothing of it: keep what the hello said
             )
         }!!
         lastContact = now
@@ -210,6 +213,9 @@ class RecordingStore(val project: Project) : Disposable {
 
     /** Tells the listeners that something they show changed (such as the recording switch). */
     fun changed() = listeners.forEach { it() }
+
+    /** The mocks version [id] last reported, also after it went quiet; "" when it never did. */
+    fun lastMocks(id: String): String = apps[id]?.mocks ?: ""
 
     /** The name of the application [id], also shortly after it stopped; null when unknown. */
     fun appName(id: String?): String? = id?.let { apps[it]?.name }

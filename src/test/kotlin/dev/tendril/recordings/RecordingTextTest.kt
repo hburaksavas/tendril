@@ -37,6 +37,17 @@ class RecordingTextTest {
         assertFalse(m.replayable)
         assertTrue(m.detail!!.contains("partition 2"))
         assertTrue(m.detail!!.contains("com.acme.Order"))
+        assertFalse(m.sent)
+    }
+
+    @Test
+    fun `a message the application sent is told apart from one it received`() {
+        val m = recording(
+            """{"kind":"message","direction":"out","transport":"rabbit","time":5,"destination":"billing","exchange":"billing",
+            "routingKey":"invoice.created","headers":[],"body":"{}","replayable":true,"error":"AmqpException: down"}""",
+        )
+        assertTrue(m.sent)
+        assertTrue(RecordingText.response(m).contains("Sending failed: AmqpException: down"))
     }
 
     @Test

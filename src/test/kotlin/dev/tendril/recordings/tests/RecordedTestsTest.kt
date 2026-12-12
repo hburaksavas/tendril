@@ -108,6 +108,26 @@ class RecordedTestsTest : KotlinSpringTestCase() {
         assertTrue(text, text.contains("// Authorization was masked when recorded: set it here"))
     }
 
+    fun `test a test for Spring Boot 4 uses its MockMvc annotation and Jackson 3`() {
+        myFixture.addClass("package org.springframework.boot.webmvc.test.autoconfigure; public @interface AutoConfigureMockMvc { }")
+        myFixture.addClass("package tools.jackson.databind; public class ObjectMapper { }")
+        myFixture.addClass(
+            """
+            package app;
+            import org.springframework.web.bind.annotation.*;
+            @RestController @RequestMapping("/api")
+            public class OrderController {
+                @PostMapping("/orders/{id}") public String update(@PathVariable String id, @RequestBody String body) { return ""; }
+            }
+            """.trimIndent(),
+        )
+        val text = RecordedTestText.render(RecordedTests.plan(project, incoming, outgoing).getOrThrow().test)
+        assertTrue(text, text.contains("import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;"))
+        assertTrue(text, text.contains("import tools.jackson.databind.ObjectMapper;"))
+        assertTrue(text, text.contains("import tools.jackson.core.type.TypeReference;"))
+        assertFalse(text, text.contains("com.fasterxml"))
+    }
+
     fun `test a Kotlin test from a recorded request`() {
         myFixture.configureByText(
             "OrderController.kt",

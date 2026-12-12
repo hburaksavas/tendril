@@ -11,6 +11,7 @@ import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiLanguageInjectionHost
 import com.intellij.psi.PsiManager
 import com.intellij.psi.search.FileTypeIndex
 import com.intellij.psi.search.GlobalSearchScope
@@ -21,6 +22,8 @@ import com.intellij.psi.util.CachedValuesManager
 import com.intellij.psi.util.PsiModificationTracker
 import dev.tendril.config.ConfigNavigation
 import dev.tendril.config.ConfigProfiles
+import org.jetbrains.uast.expressions.UInjectionHost
+import org.jetbrains.uast.toUElement
 
 /**
  * Message bundles of the project: the `spring.messages.basename` bundles (`messages` by default, `classpath:` and
@@ -125,7 +128,8 @@ object MessageBundles {
 
 /** Where message keys are used: code literals, `{key}` constraint messages and Thymeleaf `#{key}` in templates. */
 object MessageUsages {
-    private val USER_EXTENSIONS = setOf("java", "kt", "kts", "groovy", "html", "htm", "xhtml")
+    private val TEMPLATE_EXTENSIONS = setOf("html", "htm", "xhtml")
+    private val USER_EXTENSIONS = setOf("java", "kt", "kts", "groovy") + TEMPLATE_EXTENSIONS
     private val KEY_CHAR = Regex("""[A-Za-z0-9_.\-]""")
 
     /** Places that use [key]: a literal naming it, or a literal ending with one of its parents (`"status." + code`). */
@@ -154,10 +158,28 @@ object MessageUsages {
             { element, _ ->
                 if (element.firstChild != null) return@processElementsWithWord true // walking up: the token is enough
                 val ext = element.containingFile?.virtualFile?.extension?.lowercase()
-                if (ext !in USER_EXTENSIONS) true else onLeaf(element)
+                if (ext !in USER_EXTENSIONS || !canNameKey(element, ext!!)) true else onLeaf(element)
             },
             GlobalSearchScope.projectScope(project), word, UsageSearchContext.ANY, true,
         )
+    }
+
+    /**
+     * Only text that can name a key counts: a `#{...}` expression in a template, a string literal in code. Not a number
+     * (`sleep(1000)` for a key `1000`), an identifier or a comment.
+     */
+    private fun canNameKey(leaf: PsiElement, ext: String): Boolean {
+        if (ext in TEMPLATE_EXTENSIONS) return "#{" in leaf.text
+        var e: PsiElement? = leaf
+        repeat(3) {
+            val current = e ?: return false
+            if (current is PsiLanguageInjectionHost) {
+                val u = current.toUElement() as? UInjectionHost ?: return current.text.let { it.startsWith('"') || it.startsWith('\'') }
+                return u.isString
+            }
+            e = current.parent
+        }
+        return false
     }
 
     /** [text] contains [key] as a whole (not as part of a longer key). */

@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
-import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -63,10 +62,10 @@ class RecorderFootprintTest {
 
     @Test
     void whileTheIdeIsAwayTheHttpFilterAllocatesNothing() throws Exception {
-        try (var context = (ServletWebServerApplicationContext) SpringApplication.run(TestApplication.class,
+        try (var context = SpringApplication.run(TestApplication.class,
                 "--server.port=0", "--server.address=127.0.0.1", "--spring.main.banner-mode=off")) {
             HttpClient client = HttpClient.newHttpClient();
-            HttpRequest ping = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + context.getWebServer().getPort() + "/ping")).build();
+            HttpRequest ping = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + context.getEnvironment().getProperty("local.server.port") + "/ping")).build();
             for (int i = 0; i < 3000; i++) client.send(ping, HttpResponse.BodyHandlers.discarding()); // warm up
             for (AtomicLong total : Measure.ALL) total.set(0);
             int n = 3000;

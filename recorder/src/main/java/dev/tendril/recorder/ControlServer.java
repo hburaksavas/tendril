@@ -53,19 +53,24 @@ final class ControlServer {
         this.server.start();
         int port = server.getAddress().getPort();
         String name = applicationName(context);
+        Config.control(port, name);
         // the IDE may start after the application: keep announcing where to reach us, and which application we are;
-        // every 15 seconds while the IDE takes the events, every 3 while it does not (recording waits for it)
+        // every 15 seconds while the IDE takes the events, every 3 while it does not (recording waits for it).
+        // A failure must not end the announcements (a scheduled task that throws never runs again).
         long[] last = {0};
         hello.scheduleWithFixedDelay(() -> {
-            long now = System.nanoTime();
-            if (Sender.connected() && now - last[0] < TimeUnit.SECONDS.toNanos(15) && last[0] != 0) {
-                return;
+            try {
+                long now = System.nanoTime();
+                if (Sender.connected() && now - last[0] < TimeUnit.SECONDS.toNanos(15) && last[0] != 0) {
+                    return;
+                }
+                last[0] = now;
+                Sender.send(Json.object().str("kind", "hello").source()
+                        .num("pid", ProcessHandle.current().pid()).num("httpPort", httpPort(context))
+                        .str("mocks", Mocks.version()).bool("recording", !Sender.paused()).build());
+            } catch (Throwable ignored) {
+                // announce again next time
             }
-            last[0] = now;
-            Sender.send(Json.object().str("kind", "hello")
-                    .str("project", Config.project()).str("app", Config.instance()).str("name", name)
-                    .num("pid", ProcessHandle.current().pid()).num("httpPort", httpPort(context))
-                    .num("control", port).str("mocks", Mocks.version()).bool("recording", !Sender.paused()).build());
         }, 0, 3, TimeUnit.SECONDS);
     }
 
@@ -101,6 +106,8 @@ final class ControlServer {
 
     void stop() {
         hello.shutdownNow();
+        // events sent after the context closed must not send the IDE to a port nothing answers any more
+        Config.forgetControl(server.getAddress().getPort());
         server.stop(0);
     }
 

@@ -6,7 +6,6 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
-import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -37,11 +36,11 @@ class SqlHttpRecordingTest {
         });
         receiver.start();
         System.setProperty("tendril.recorder.port", Integer.toString(receiver.getAddress().getPort()));
-        try (var context = (ServletWebServerApplicationContext) SpringApplication.run(TestApplication.class,
+        try (var context = SpringApplication.run(TestApplication.class,
                 "--server.port=0", "--server.address=127.0.0.1")) { // on by default
             HttpClient client = HttpClient.newHttpClient();
             HttpRequest request = HttpRequest.newBuilder(URI.create(
-                    "http://127.0.0.1:" + context.getWebServer().getPort() + "/sql-test")).build();
+                    "http://127.0.0.1:" + context.getEnvironment().getProperty("local.server.port") + "/sql-test")).build();
             for (int attempt = 0; attempt < 2; attempt++) {
                 assertEquals(200, client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
                 byte[] event = events.poll(5, TimeUnit.SECONDS);
@@ -73,10 +72,10 @@ class SqlHttpRecordingTest {
         System.setProperty("tendril.recorder.port", Integer.toString(receiver.getAddress().getPort()));
         // as the agent argument sql=false sets it
         System.setProperty("tendril.recorder.sql", "false");
-        try (var context = (ServletWebServerApplicationContext) SpringApplication.run(TestApplication.class,
+        try (var context = SpringApplication.run(TestApplication.class,
                 "--server.port=0", "--server.address=127.0.0.1")) {
             HttpRequest request = HttpRequest.newBuilder(URI.create(
-                    "http://127.0.0.1:" + context.getWebServer().getPort() + "/sql-test")).build();
+                    "http://127.0.0.1:" + context.getEnvironment().getProperty("local.server.port") + "/sql-test")).build();
             assertEquals(200, HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
             byte[] event = events.poll(5, TimeUnit.SECONDS);
             assertNotNull(event, "Recorder should publish the request");

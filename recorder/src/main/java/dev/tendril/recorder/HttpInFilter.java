@@ -206,7 +206,7 @@ final class HttpInFilter implements Filter {
         Sender.send(() -> {
             Json event = Json.object(bytes)
                     .str("kind", "http_in")
-                    .str("project", Config.project()).str("app", Config.instance())
+                    .source()
                     .num("time", state.startedAt)
                     .num("durationMs", millis)
                     .num("flow", state.flow)

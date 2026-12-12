@@ -6,7 +6,6 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
-import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -45,10 +44,10 @@ class AsyncHttpTest {
         });
         receiver.start();
         System.setProperty("tendril.recorder.port", Integer.toString(receiver.getAddress().getPort()));
-        try (var context = (ServletWebServerApplicationContext) SpringApplication.run(TestApplication.class,
+        try (var context = SpringApplication.run(TestApplication.class,
                 "--server.port=0", "--server.address=127.0.0.1")) {
             HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
-            String base = "http://127.0.0.1:" + context.getWebServer().getPort();
+            String base = "http://127.0.0.1:" + context.getEnvironment().getProperty("local.server.port");
             Map<String, JsonNode> recorded = new HashMap<>();
             for (String path : new String[]{"/sync", "/future", "/callable", "/stream"}) {
                 HttpResponse<String> response = client.send(HttpRequest.newBuilder(URI.create(base + path))

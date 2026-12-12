@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
-import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -144,7 +143,7 @@ class RecorderOverheadBenchmark {
     private static String measure(String label, String port, AtomicInteger received) throws Exception {
         if (port == null) System.clearProperty("tendril.recorder.port");
         else System.setProperty("tendril.recorder.port", port);
-        try (var context = (ServletWebServerApplicationContext) SpringApplication.run(Backend.class,
+        try (var context = SpringApplication.run(Backend.class,
                 "--server.port=0", "--server.address=127.0.0.1", "--logging.level.root=warn",
                 "--spring.datasource.url=jdbc:h2:mem:bench" + System.nanoTime())) {
             JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
@@ -152,7 +151,7 @@ class RecorderOverheadBenchmark {
             for (int i = 0; i < 50; i++) jdbc.update("insert into orders values (?, 0)", i);
             Api api = Feign.builder().addCapability(new FeignRecording())
                     .options(new Request.Options(1, TimeUnit.SECONDS, 10, TimeUnit.SECONDS, true))
-                    .target(Api.class, "http://127.0.0.1:" + context.getWebServer().getPort());
+                    .target(Api.class, "http://127.0.0.1:" + context.getEnvironment().getProperty("local.server.port"));
             Thread.sleep(500); // let the hello reach the IDE
             run(api, CALLS); // warm up
             if (received != null) received.set(0);
