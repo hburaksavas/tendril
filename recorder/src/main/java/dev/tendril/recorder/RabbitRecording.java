@@ -66,7 +66,7 @@ final class RabbitRecording implements BeanPostProcessor {
         return bean;
     }
 
-    private static void record(Message message, String error, long startedAt, long millis) {
+    static void record(Message message, String error, long startedAt, long millis) {
         if (!Sender.active()) {
             return; // nobody to record for
         }
@@ -75,23 +75,32 @@ final class RabbitRecording implements BeanPostProcessor {
         for (Map.Entry<String, Object> e : p.getHeaders().entrySet()) {
             headers.add(new String[]{e.getKey(), String.valueOf(e.getValue())});
         }
-        Json event = Json.object()
-                .str("kind", "message")
-                .str("transport", "rabbit")
-                .str("project", Config.project()).str("app", Config.instance())
-                .num("time", startedAt)
-                .num("durationMs", millis)
-                .num("flow", 0)
-                .str("destination", p.getConsumerQueue())
-                .str("exchange", p.getReceivedExchange() == null ? "" : p.getReceivedExchange())
-                .str("routingKey", p.getReceivedRoutingKey())
-                .str("contentType", p.getContentType())
-                .headers("headers", headers)
-                .body("body", message.getBody(), p.getContentType())
-                .bool("replayable", true);
-        if (error != null) {
-            event.str("error", error);
-        }
-        Sender.send(event.build());
+        // taken now (the listener may change the message); the JSON is written on the sender thread
+        String queue = p.getConsumerQueue();
+        String exchange = p.getReceivedExchange() == null ? "" : p.getReceivedExchange();
+        String routingKey = p.getReceivedRoutingKey();
+        String contentType = p.getContentType();
+        byte[] body = Values.cut(message.getBody());
+        long bytes = 1024 + (body == null ? 0 : body.length) + 64L * headers.size();
+        Sender.send(() -> {
+            Json event = Json.object(bytes)
+                    .str("kind", "message")
+                    .str("transport", "rabbit")
+                    .str("project", Config.project()).str("app", Config.instance())
+                    .num("time", startedAt)
+                    .num("durationMs", millis)
+                    .num("flow", 0)
+                    .str("destination", queue)
+                    .str("exchange", exchange)
+                    .str("routingKey", routingKey)
+                    .str("contentType", contentType)
+                    .headers("headers", headers)
+                    .body("body", body, contentType)
+                    .bool("replayable", true);
+            if (error != null) {
+                event.str("error", error);
+            }
+            return event.build();
+        }, bytes);
     }
 }

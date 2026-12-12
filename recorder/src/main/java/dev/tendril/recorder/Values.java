@@ -174,4 +174,9 @@ final class Values {
 
     /** Cut-off of how long a statement may run: a little under how long the IDE waits for the answer. */
     static final int TIMEOUT_SECONDS = 50;
+
+    /** A copy of at most one byte more than an event keeps (so that it can still say the body was cut); null stays null. */
+    static byte[] cut(byte[] bytes) {
+        return bytes == null ? null : java.util.Arrays.copyOf(bytes, Math.min(bytes.length, Config.MAX_BODY + 1));
+    }
 }

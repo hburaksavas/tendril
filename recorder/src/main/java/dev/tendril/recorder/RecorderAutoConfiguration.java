@@ -60,6 +60,8 @@ public class RecorderAutoConfiguration {
         FilterRegistrationBean<HttpInFilter> tendrilHttpInFilter() {
             FilterRegistrationBean<HttpInFilter> registration = new FilterRegistrationBean<>(new HttpInFilter());
             registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 10);
+            // the second dispatch of an async request completes its response; error and forward dispatches are left alone
+            registration.setDispatcherTypes(jakarta.servlet.DispatcherType.REQUEST, jakarta.servlet.DispatcherType.ASYNC);
             return registration;
         }
     }

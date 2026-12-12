@@ -39,8 +39,10 @@ To update, install the newer zip the same way; it replaces the old version.
 
 `recorder/` is a separate module: the agent jar that records a running application. It is built and bundled into the plugin
 by `buildPlugin`; its tests run with `./gradlew :recorder:test`. What the recorder costs the application is measured by
-`RecorderOverheadBenchmark`: run it with `TENDRIL_BENCH=1` and `TENDRIL_BENCH_SCENARIO=off`, `away` or `receiving`, one
-scenario per run; each appends a line to `recorder/build/recorder-benchmark.txt`.
+`RecorderOverheadBenchmark`: run it with `TENDRIL_BENCH=1` and `TENDRIL_BENCH_SCENARIO=off`, `away`, `receiving` or
+`sql` (cost per JDBC statement), one scenario per run; each appends to `recorder/build/recorder-benchmark.txt`.
+`RecorderFootprintTest`, part of the normal tests, checks that the idle recorder allocates nothing on the application's
+threads and that a recorded SQL statement costs only its wrapper.
 
 To try everything, open the sample project from the `tendril-playground` repository (a Java and a Kotlin Spring Boot app
 that contain one example of each feature, including deliberately wrong code for the inspections).

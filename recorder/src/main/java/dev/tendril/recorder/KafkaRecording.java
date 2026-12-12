@@ -33,7 +33,7 @@ final class KafkaRecording implements BeanPostProcessor {
         return bean;
     }
 
-    private static final class Recorder implements RecordInterceptor<Object, Object> {
+    static final class Recorder implements RecordInterceptor<Object, Object> {
         private final RecordInterceptor<Object, Object> next;
 
         Recorder(RecordInterceptor<Object, Object> next) {
@@ -51,7 +51,7 @@ final class KafkaRecording implements BeanPostProcessor {
             return next == null ? record : next.intercept(record, consumer);
         }
 
-        private static void record(ConsumerRecord<Object, Object> r) {
+        static void record(ConsumerRecord<Object, Object> r) {
             if (!Sender.active()) {
                 return; // nobody to record for
             }
@@ -59,29 +59,56 @@ final class KafkaRecording implements BeanPostProcessor {
             for (Header h : r.headers()) {
                 headers.add(new String[]{h.key(), h.value() == null ? "" : new String(h.value(), StandardCharsets.UTF_8)});
             }
+            // taken now (the listener may change the record's value); the JSON is written on the sender thread
             Object value = r.value();
-            Json event = Json.object()
-                    .str("kind", "message")
-                    .str("transport", "kafka")
-                    .str("project", Config.project()).str("app", Config.instance())
-                    .num("time", r.timestamp() > 0 ? r.timestamp() : System.currentTimeMillis())
-                    .num("durationMs", 0)
-                    .num("flow", 0)
-                    .str("destination", r.topic())
-                    .str("routingKey", r.key() == null ? null : String.valueOf(r.key()))
-                    .num("partition", r.partition())
-                    .num("offset", r.offset())
-                    .headers("headers", headers);
+            byte[] body;
+            String bodyType;
+            String text = null;
+            String valueType = null;
             if (value instanceof byte[] bytes) {
-                event.body("body", bytes, null).bool("replayable", true);
-            } else if (value instanceof String text) {
-                event.body("body", text.getBytes(StandardCharsets.UTF_8), "text/plain").bool("replayable", true);
-            } else if (value != null) {
-                // an object produced by a deserializer: shown for reference, but it cannot be republished faithfully
-                event.str("body", String.valueOf(value)).str("bodyEncoding", "text")
-                        .str("valueType", value.getClass().getName()).bool("replayable", false);
+                body = Values.cut(bytes);
+                bodyType = null;
+            } else if (value instanceof String string) {
+                body = Values.cut(string.getBytes(StandardCharsets.UTF_8));
+                bodyType = "text/plain";
+            } else {
+                body = null;
+                bodyType = null;
+                if (value != null) {
+                    // an object produced by a deserializer: shown for reference, but it cannot be republished faithfully
+                    text = String.valueOf(value);
+                    valueType = value.getClass().getName();
+                }
             }
-            Sender.send(event.build());
+            long time = r.timestamp() > 0 ? r.timestamp() : System.currentTimeMillis();
+            String topic = r.topic();
+            String key = r.key() == null ? null : String.valueOf(r.key());
+            int partition = r.partition();
+            long offset = r.offset();
+            boolean hasValue = value != null;
+            String shown = text;
+            String type = valueType;
+            long bytes = 1024 + (body == null ? 0 : body.length) + (shown == null ? 0 : shown.length()) + 64L * headers.size();
+            Sender.send(() -> {
+                Json event = Json.object(bytes)
+                        .str("kind", "message")
+                        .str("transport", "kafka")
+                        .str("project", Config.project()).str("app", Config.instance())
+                        .num("time", time)
+                        .num("durationMs", 0)
+                        .num("flow", 0)
+                        .str("destination", topic)
+                        .str("routingKey", key)
+                        .num("partition", partition)
+                        .num("offset", offset)
+                        .headers("headers", headers);
+                if (body != null) {
+                    event.body("body", body, bodyType).bool("replayable", true);
+                } else if (hasValue) {
+                    event.str("body", shown).str("bodyEncoding", "text").str("valueType", type).bool("replayable", false);
+                }
+                return event.build();
+            }, bytes);
         }
     }
 }

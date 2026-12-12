@@ -6,8 +6,11 @@ import feign.Request;
 import feign.Response;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.Reader;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
+import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -21,9 +24,6 @@ import java.util.Map;
  */
 public final class FeignRecording implements Capability {
 
-    /** Larger responses are passed through untouched instead of being buffered in memory. */
-    private static final long BUFFER_LIMIT = 5L * 1024 * 1024;
-
     @Override
     public Client enrich(Client client) {
         return new RecordingClient(client);
@@ -36,47 +36,58 @@ public final class FeignRecording implements Capability {
             this.delegate = delegate;
         }
 
+        /**
+         * The response goes back to the caller as it came: its body is not read here but copied while the caller reads
+         * it (the first bytes an event keeps), and the event is sent once the body is read to its end or closed.
+         */
         @Override
         public Response execute(Request request, Request.Options options) throws IOException {
             if (!Sender.active()) {
-                // nobody to record for: only mocks, and the response is not buffered
+                // nobody to record for: only mocks
                 Mocks.Rule mock = mockFor(request);
                 return mock != null ? answer(mock, request) : delegate.execute(request, options);
             }
             long startedAt = System.currentTimeMillis();
             long started = System.nanoTime();
             long flow = Flow.current();
-            Response result = null;
-            byte[] body = null;
-            boolean buffered = false;
-            String error = null;
-            Mocks.Rule mock = null;
+            Mocks.Rule mock = mockFor(request);
+            Response response;
             try {
-                mock = mockFor(request);
-                Response response = mock != null ? answer(mock, request) : delegate.execute(request, options);
-                result = response;
-                if (response.body() != null && length(response) <= BUFFER_LIMIT) {
-                    try (Response original = response) {
-                        body = original.body().asInputStream().readAllBytes();
-                    }
-                    result = response.toBuilder().body(body).build();
-                    buffered = true;
-                }
-                return result;
+                response = mock != null ? answer(mock, request) : delegate.execute(request, options);
             } catch (IOException | RuntimeException e) {
-                error = e.getClass().getSimpleName() + ": " + e.getMessage();
+                recordQuietly(new Call(request, null, e.getClass().getSimpleName() + ": " + e.getMessage(), flow, startedAt, started, mock), null);
                 throw e;
-            } finally {
-                try {
-                    record(request, result, buffered ? body : null, error, flow, startedAt,
-                            (System.nanoTime() - started) / 1_000_000, mock);
-                } catch (RuntimeException ignored) {
-                    // recording must never affect the application
-                }
+            }
+            Call call = new Call(request, response, null, flow, startedAt, started, mock);
+            if (response.body() == null) {
+                recordQuietly(call, null);
+                return response;
+            }
+            try {
+                return response.toBuilder().body(new CopyingBody(response.body(), call)).build();
+            } catch (RuntimeException e) {
+                recordQuietly(call, null);
+                return response; // recording must never affect the application
+            }
+        }
+
+        /** What an event of one call needs, taken when the call returned. */
+        private record Call(Request request, Response response, String error, long flow, long startedAt, long started,
+                            Mocks.Rule mock) {
+        }
+
+        private static void recordQuietly(Call call, byte[] body) {
+            try {
+                record(call, body);
+            } catch (RuntimeException ignored) {
+                // recording must never affect the application
             }
         }
 
         private static Mocks.Rule mockFor(Request request) {
+            if (Mocks.rules().isEmpty()) {
+                return null; // the usual case, without reading the request's headers and body for the match
+            }
             try {
                 return Mocks.feign(configKey(request), request.httpMethod().name(), request.url(), request.headers(), request.body());
             } catch (RuntimeException e) {
@@ -115,41 +126,28 @@ public final class FeignRecording implements Capability {
                     .build();
         }
 
-        private static long length(Response response) {
-            Integer length = response.body().length();
-            return length == null ? 0 : length;
-        }
-
-        /**
-         * Takes what the event needs, no more (the bodies cut to what an event keeps, so that the queue does not hold a
-         * large one), and leaves writing the JSON to the sender thread.
-         */
-        private static void record(Request request, Response response, byte[] body, String error, long flow,
-                                   long startedAt, long millis, Mocks.Rule mock) {
+        /** Leaves writing the JSON to the sender thread; [body] is the start of the response body, null for none. */
+        private static void record(Call call, byte[] body) {
+            Request request = call.request();
+            Response response = call.response();
+            long millis = (System.nanoTime() - call.started()) / 1_000_000;
             byte[] requestBody = cut(request.body());
-            byte[] responseBody = cut(body);
             String method = request.httpMethod().name();
             String url = request.url();
             Map<String, Collection<String>> requestHeaders = request.headers();
-            String client = null;
-            try {
-                if (request.requestTemplate() != null && request.requestTemplate().methodMetadata() != null) {
-                    client = request.requestTemplate().methodMetadata().configKey();
-                }
-            } catch (RuntimeException ignored) {
-                // the config key is only a label
-            }
-            String configKey = client;
+            String configKey = configKey(request);
             Integer status = response == null ? null : response.status();
             Map<String, Collection<String>> responseHeaders = response == null ? null : response.headers();
-            long bytes = 1024 + (requestBody == null ? 0 : requestBody.length) + (responseBody == null ? 0 : responseBody.length);
+            String error = call.error();
+            Mocks.Rule mock = call.mock();
+            long bytes = 1024 + (requestBody == null ? 0 : requestBody.length) + (body == null ? 0 : body.length);
             Sender.send(() -> {
                 Json event = Json.object(bytes)
                         .str("kind", "http_out")
                         .str("project", Config.project()).str("app", Config.instance())
-                        .num("time", startedAt)
+                        .num("time", call.startedAt())
                         .num("durationMs", millis)
-                        .num("flow", flow)
+                        .num("flow", call.flow())
                         .str("method", method)
                         .str("url", url)
                         .headers("headers", pairs(requestHeaders))
@@ -158,7 +156,7 @@ public final class FeignRecording implements Capability {
                 if (status != null) {
                     event.num("status", status)
                             .headers("responseHeaders", pairs(responseHeaders))
-                            .body("responseBody", responseBody, first(responseHeaders, "Content-Type"));
+                            .body("responseBody", body, first(responseHeaders, "Content-Type"));
                 }
                 if (error != null) {
                     event.str("error", error);
@@ -173,6 +171,92 @@ public final class FeignRecording implements Capability {
         /** At most one byte more than an event keeps, so that it can still say the body was cut. */
         private static byte[] cut(byte[] body) {
             return body == null || body.length <= Config.MAX_BODY + 1 ? body : java.util.Arrays.copyOf(body, Config.MAX_BODY + 1);
+        }
+
+        /** A response body that keeps a copy of its first bytes as the caller reads it, and records the call once. */
+        static final class CopyingBody implements Response.Body {
+            private final Response.Body delegate;
+            private final Call call;
+            private final java.util.concurrent.atomic.AtomicBoolean recorded = new java.util.concurrent.atomic.AtomicBoolean();
+            private final java.io.ByteArrayOutputStream copy = new java.io.ByteArrayOutputStream(256);
+            private boolean copying;
+
+            CopyingBody(Response.Body delegate, Call call) {
+                this.delegate = delegate;
+                this.call = call;
+            }
+
+            @Override
+            public Integer length() {
+                return delegate.length();
+            }
+
+            @Override
+            public boolean isRepeatable() {
+                return delegate.isRepeatable();
+            }
+
+            @Override
+            public InputStream asInputStream() throws IOException {
+                InputStream in = delegate.asInputStream();
+                synchronized (this) {
+                    if (copying || recorded.get()) {
+                        return in; // a second read of a repeatable body: the first one is copied
+                    }
+                    copying = true;
+                }
+                return new java.io.FilterInputStream(in) {
+                    @Override
+                    public int read() throws IOException {
+                        int b = super.read();
+                        if (b < 0) finish();
+                        else keep(new byte[]{(byte) b}, 0, 1);
+                        return b;
+                    }
+
+                    @Override
+                    public int read(byte[] b, int off, int len) throws IOException {
+                        int n = super.read(b, off, len);
+                        if (n < 0) finish();
+                        else keep(b, off, n);
+                        return n;
+                    }
+
+                    @Override
+                    public void close() throws IOException {
+                        try {
+                            super.close();
+                        } finally {
+                            finish();
+                        }
+                    }
+                };
+            }
+
+            @Override
+            public Reader asReader(Charset charset) throws IOException {
+                return new java.io.InputStreamReader(asInputStream(), charset);
+            }
+
+            @Override
+            public void close() throws IOException {
+                try {
+                    delegate.close();
+                } finally {
+                    finish();
+                }
+            }
+
+            private void keep(byte[] b, int off, int len) {
+                int room = Config.MAX_BODY + 1 - copy.size();
+                if (room > 0) copy.write(b, off, Math.min(len, room));
+            }
+
+            private void finish() {
+                if (recorded.compareAndSet(false, true)) {
+                    recordQuietly(call, copy.size() == 0 ? null : copy.toByteArray());
+                }
+            }
         }
 
         private static List<String[]> pairs(Map<String, Collection<String>> headers) {

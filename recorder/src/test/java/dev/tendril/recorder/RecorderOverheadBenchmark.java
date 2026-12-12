@@ -57,7 +57,8 @@ class RecorderOverheadBenchmark {
 
     @Test
     void overhead() throws Exception {
-        Assumptions.assumeTrue("1".equals(System.getenv("TENDRIL_BENCH")), "set TENDRIL_BENCH=1 to run");
+        Assumptions.assumeTrue("1".equals(System.getenv("TENDRIL_BENCH")) && !"sql".equals(System.getenv("TENDRIL_BENCH_SCENARIO")),
+                "set TENDRIL_BENCH=1 to run");
         HttpServer ide = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         AtomicInteger received = new AtomicInteger();
         ide.createContext("/events", exchange -> {
@@ -83,6 +84,61 @@ class RecorderOverheadBenchmark {
         Path out = Path.of("build", "recorder-benchmark.txt");
         Files.createDirectories(out.getParent());
         Files.writeString(out, line + System.lineSeparator(), java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+    }
+
+    /**
+     * What SQL recording costs one statement: the same JDBC loop (prepare, bind three parameters, query, read, close)
+     * on a raw connection and on one wrapped by {@link SqlRecording}. Appends to build/recorder-benchmark.txt.
+     */
+    @Test
+    void sqlStatements() throws Exception {
+        Assumptions.assumeTrue("1".equals(System.getenv("TENDRIL_BENCH")) && "sql".equals(System.getenv("TENDRIL_BENCH_SCENARIO")),
+                "set TENDRIL_BENCH=1 and TENDRIL_BENCH_SCENARIO=sql to run");
+        var threads = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        try (java.sql.Connection raw = java.sql.DriverManager.getConnection("jdbc:h2:mem:sqlbench")) {
+            raw.createStatement().execute("create table t(id int primary key, a int, b varchar(20))");
+            raw.createStatement().execute("insert into t select x, x, 'v' || x from system_range(1, 100)");
+            SqlRecording.begin();
+            try {
+                java.sql.Connection wrapped = SqlRecording.wrap(raw);
+                StringBuilder report = new StringBuilder();
+                for (int round = 0; round < 3; round++) {
+                    for (var target : new Object[][]{{"raw", raw}, {"recorded", wrapped}}) {
+                        java.sql.Connection c = (java.sql.Connection) target[1];
+                        statements(c, 50_000); // warm up
+                        int n = 200_000;
+                        long alloc = threads.getCurrentThreadAllocatedBytes();
+                        long t0 = System.nanoTime();
+                        statements(c, n);
+                        long nanos = System.nanoTime() - t0;
+                        alloc = threads.getCurrentThreadAllocatedBytes() - alloc;
+                        report.append(String.format(java.util.Locale.ROOT, "sql %-9s %7.0f ns/statement   %6.0f B/statement%n",
+                                target[0], nanos / (double) n, alloc / (double) n));
+                    }
+                }
+                System.out.print(report);
+                Path out = Path.of("build", "recorder-benchmark.txt");
+                Files.createDirectories(out.getParent());
+                Files.writeString(out, report, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+            } finally {
+                SqlRecording.end();
+            }
+        }
+    }
+
+    private static long statements(java.sql.Connection c, int n) throws java.sql.SQLException {
+        long sum = 0;
+        for (int i = 0; i < n; i++) {
+            try (var ps = c.prepareStatement("select a from t where id = ? and a >= ? and b <> ?")) {
+                ps.setInt(1, i % 100 + 1);
+                ps.setInt(2, 0);
+                ps.setString(3, "z");
+                try (var rs = ps.executeQuery()) {
+                    while (rs.next()) sum += rs.getInt(1);
+                }
+            }
+        }
+        return sum;
     }
 
     private static String measure(String label, String port, AtomicInteger received) throws Exception {

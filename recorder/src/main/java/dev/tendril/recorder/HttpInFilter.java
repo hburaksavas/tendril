@@ -1,10 +1,12 @@
 package dev.tendril.recorder;
 
+import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.util.ContentCachingRequestWrapper;
 import org.springframework.web.util.WebUtils;
@@ -18,22 +20,40 @@ import java.util.List;
  * Records every incoming HTTP request with its response, and answers those the IDE mocked ({@link Mocks}) without
  * calling the application. Actuator and event streams are left alone.
  */
-final class HttpInFilter extends OncePerRequestFilter {
+final class HttpInFilter implements Filter {
 
+    /**
+     * Registered for the REQUEST and ASYNC dispatches only (async requests complete in a second dispatch; wrapping that
+     * one too keeps the response intact). A plain filter rather than Spring's OncePerRequestFilter, which writes and
+     * removes a request attribute with a freshly built name on every request: this one costs nothing while idle.
+     */
     @Override
-    protected boolean shouldNotFilter(HttpServletRequest request) {
+    public void doFilter(ServletRequest req, ServletResponse res, FilterChain chain) throws IOException, ServletException {
+        if (!(req instanceof HttpServletRequest request) || !(res instanceof HttpServletResponse response)) {
+            chain.doFilter(req, res);
+            return;
+        }
+        if (request.getAttribute(STATE) == null && (leftAloneWhileIdle() || leftAlone(request))) {
+            chain.doFilter(request, response);
+            if (request.isAsyncStarted()) {
+                request.setAttribute(STATE, SKIPPED); // its async dispatch is let through too, even if the IDE is back by then
+            }
+            return;
+        }
+        filter(request, response, chain);
+    }
+
+    /** Idle: nothing to record and nothing mocked; then the request is not even looked at. */
+    private static boolean leftAloneWhileIdle() {
+        return !Sender.active() && Mocks.rules().isEmpty();
+    }
+
+    private static boolean leftAlone(HttpServletRequest request) {
         String accept = request.getHeader("Accept");
         return request.getRequestURI().contains("/actuator") || (accept != null && accept.contains("text/event-stream"));
     }
 
-    /** Async requests complete in a second dispatch; wrapping that one too keeps the response intact. */
-    @Override
-    protected boolean shouldNotFilterAsyncDispatch() {
-        return false;
-    }
-
-    @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+    private void filter(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         Object attribute = request.getAttribute(STATE);
         if (attribute == SKIPPED) {
@@ -115,6 +135,9 @@ final class HttpInFilter extends OncePerRequestFilter {
     }
 
     private static Mocks.Rule mockFor(HttpServletRequest request) {
+        if (Mocks.rules().isEmpty()) {
+            return null; // the usual case, without building the header lookup below
+        }
         try {
             return Mocks.http(request.getMethod(), request.getRequestURI(), request.getQueryString(), request::getHeader);
         } catch (RuntimeException e) {

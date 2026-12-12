@@ -50,22 +50,32 @@ final class SqlRecording {
     }
 
     private static PreparedStatement wrap(PreparedStatement statement, String sql, Connection connection) {
-        Class<?> type = statement instanceof CallableStatement ? CallableStatement.class : PreparedStatement.class;
-        return (PreparedStatement) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
+        if (!(statement instanceof CallableStatement)) {
+            return new RecordedPreparedStatement(statement, sql, connection);
+        }
+        // stored procedures are rare: a proxy keeps the many CallableStatement methods without writing them out
+        return (PreparedStatement) Proxy.newProxyInstance(CallableStatement.class.getClassLoader(), new Class<?>[]{CallableStatement.class},
                 (proxy, method, args) -> {
                     String name = method.getName();
                     if (name.equals("getConnection")) return connection;
-                    SqlRecording recording = CURRENT.get();
-                    if (recording == null || method.getParameterCount() != 0 || !name.startsWith("execute")) {
+                    if (method.getParameterCount() != 0 || !name.startsWith("execute")) {
                         return invoke(statement, method, args);
                     }
                     long started = System.nanoTime();
                     try {
                         return invoke(statement, method, args);
                     } finally {
-                        recording.add(sql, System.nanoTime() - started);
+                        executed(sql, System.nanoTime() - started);
                     }
                 });
+    }
+
+    /** Counts an execution of [sql] that took [nanos] for the request running on this thread, if one is recorded. */
+    static void executed(String sql, long nanos) {
+        SqlRecording recording = CURRENT.get();
+        if (recording != null) {
+            recording.add(sql, nanos);
+        }
     }
 
     private static Object invoke(Object target, Method method, Object[] args) throws Throwable {
