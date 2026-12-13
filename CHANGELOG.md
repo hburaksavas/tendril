@@ -4,6 +4,8 @@ All notable changes to Tendril. The section of the version being built becomes t
 
 ## [Unreleased]
 
+## [0.20.0]
+
 ### JSON
 - "Open as JSON Tab" in the context menu of every body Tendril shows (recorded requests, responses and messages, HTTP responses, App Data values, Redis values): the JSON opens in a tab of the IDE's JSON editor, with folding, structure view, search, JSONPath and formatting. With a part selected, only that part opens. The tab is named after where the JSON came from (`POST /orders response`, a queue, a Redis key) and holds a copy
 - "Create DTO from JSON…" next to it, and in the editor of any JSON file: writes a Java record, a Java class with Lombok's `@Data` or Kotlin data classes into a package you choose, with a preview. Nested objects become nested types named after their field, the elements of an array are merged into one type (a field some of them lack is nullable in Kotlin), names such as `order_id` or `class` become valid fields with `@JsonProperty`, and dates, date-times and UUIDs in strings get `LocalDate`, `LocalDateTime` / `OffsetDateTime` and `UUID`. The class name is suggested from where the JSON came from (`GET /orders/7 response` → `OrderResponse`)
