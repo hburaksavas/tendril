@@ -57,7 +57,8 @@ class HttpLexerTest {
     @Test
     fun `variables are found in headers and bodies`() {
         val types = lex("GET http://a\nX: {{h}}\n\n{{b}} text\n").map { it.type }
-        assertEquals(2, types.count { it == HttpTokens.VARIABLE })
+        assertEquals(1, types.count { it == HttpTokens.VARIABLE })
+        assertEquals(1, types.count { it == HttpTokens.BODY_VARIABLE })
     }
 
     @Test

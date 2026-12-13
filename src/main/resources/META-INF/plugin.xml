@@ -143,6 +143,9 @@
                                         implementationClass="dev.tendril.http.HttpLineMarkerProvider"/>
         <!-- a .http file opens with its response below the text, in the same tab -->
         <fileEditorProvider implementation="dev.tendril.http.HttpSplitEditorProvider"/>
+        <multiHostInjector implementation="dev.tendril.http.HttpJsonBodyInjector"/>
+        <lang.elementManipulator forClass="dev.tendril.http.HttpBody" implementationClass="dev.tendril.http.HttpBodyManipulator"/>
+        <lang.foldingBuilder language="TendrilHttp" implementationClass="dev.tendril.http.HttpJsonBodyFoldingBuilder"/>
         <postStartupActivity implementation="dev.tendril.recordings.RecordingsStartup"/>
         <toolWindow id="Recordings" anchor="bottom" icon="/icons/recordings.svg"
                     factoryClass="dev.tendril.recordings.RecordingsToolWindowFactory"/>
@@ -231,6 +234,10 @@
                 text="Send HTTP Request" description="Send the request under the caret in a .http file">
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl ENTER"/>
             <add-to-group group-id="EditorPopupMenu" anchor="first"/>
+        </action>
+        <action id="Tendril.FormatJsonBody" class="dev.tendril.http.FormatJsonBodyAction"
+                text="Format JSON Body" description="Format the JSON body of the request under the caret, keeping its {{variables}}">
+            <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Tendril.SendHttpRequest"/>
         </action>
         <action id="Tendril.FindServiceCalls" class="dev.tendril.calls.FindServiceCallsAction"
                 text="Find Service Calls" description="Who calls this endpoint or Feign method across the linked projects, and what it calls">

@@ -48,19 +48,37 @@ object HttpTokens {
     val HEADER_VALUE = HttpTokenType("HEADER_VALUE")
     val BODY = HttpTokenType("BODY")
     val VARIABLE = HttpTokenType("VARIABLE")
+    /** A `{{variable}}` in a request body, apart from [VARIABLE] so the body can be told from the headers. */
+    val BODY_VARIABLE = HttpTokenType("BODY_VARIABLE")
+}
+
+/** The PSI elements above the tokens: only the body of a request, which hosts the JSON injected into it. */
+object HttpElementTypes {
+    val BODY = HttpTokenType("BODY_ELEMENT")
 }
 
 class HttpFile(viewProvider: FileViewProvider) : PsiFileBase(viewProvider, HttpLanguage) {
     override fun getFileType() = HttpFileType
 }
 
-/** A flat PSI: the file with one leaf per token. Enough for highlighting and for gutter icons on request lines. */
+/**
+ * A flat PSI: the file with one leaf per token, enough for highlighting and for gutter icons on request lines, and
+ * each request body as one [HttpBody] element around its tokens, so JSON can be injected into it.
+ */
 class HttpParserDefinition : ParserDefinition {
     override fun createLexer(project: Project?): Lexer = HttpLexer()
 
     override fun createParser(project: Project?): PsiParser = PsiParser { root, builder ->
         val marker = builder.mark()
-        while (!builder.eof()) builder.advanceLexer()
+        while (!builder.eof()) {
+            if (builder.tokenType in BODY_TOKENS) {
+                val body = builder.mark()
+                while (builder.tokenType in BODY_TOKENS) builder.advanceLexer()
+                body.done(HttpElementTypes.BODY)
+            } else {
+                builder.advanceLexer()
+            }
+        }
         marker.done(root)
         builder.treeBuilt
     }
@@ -68,11 +86,13 @@ class HttpParserDefinition : ParserDefinition {
     override fun getFileNodeType() = FILE
     override fun getCommentTokens(): TokenSet = TokenSet.create(HttpTokens.COMMENT, HttpTokens.SEPARATOR)
     override fun getStringLiteralElements(): TokenSet = TokenSet.EMPTY
-    override fun createElement(node: ASTNode): PsiElement = throw UnsupportedOperationException("flat tree")
+    override fun createElement(node: ASTNode): PsiElement =
+        if (node.elementType == HttpElementTypes.BODY) HttpBody(node) else throw UnsupportedOperationException("flat tree")
     override fun createFile(viewProvider: FileViewProvider): PsiFile = HttpFile(viewProvider)
 
     private companion object {
         val FILE = IFileElementType(HttpLanguage)
+        val BODY_TOKENS = TokenSet.create(HttpTokens.BODY, HttpTokens.BODY_VARIABLE)
     }
 }
 
@@ -137,7 +157,7 @@ class HttpLexer : LexerBase() {
                     out += Token(HttpTokens.SEPARATOR, contentStart, contentEnd)
                     mode = Mode.REQUEST
                 }
-                mode == Mode.BODY -> if (text.isNotEmpty()) variables(out, contentStart, contentEnd, HttpTokens.BODY, HttpTokens.VARIABLE)
+                mode == Mode.BODY -> if (text.isNotEmpty()) variables(out, contentStart, contentEnd, HttpTokens.BODY, HttpTokens.BODY_VARIABLE)
                 trimmed.isEmpty() -> {
                     if (text.isNotEmpty()) out += Token(TokenType.WHITE_SPACE, contentStart, contentEnd)
                     if (mode == Mode.HEADERS) mode = Mode.BODY
@@ -208,7 +228,7 @@ class HttpSyntaxHighlighter : SyntaxHighlighterBase() {
         HttpTokens.FILE_VARIABLE -> arrayOf(FILE_VARIABLE)
         HttpTokens.METHOD -> arrayOf(METHOD)
         HttpTokens.HEADER_NAME -> arrayOf(HEADER_NAME)
-        HttpTokens.VARIABLE, HttpTokens.URL_VARIABLE -> arrayOf(VARIABLE)
+        HttpTokens.VARIABLE, HttpTokens.URL_VARIABLE, HttpTokens.BODY_VARIABLE -> arrayOf(VARIABLE)
         else -> emptyArray()
     }
 

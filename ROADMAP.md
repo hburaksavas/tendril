@@ -17,6 +17,6 @@ Goal: anything one needs to do with JSON data is a click away, wherever Tendril 
 ## JSON in recordings, HTTP requests, mocks and tests
 The JSON tools where Tendril records, sends and answers requests.
 - [x] Open a cut body as JSON anyway: the first 64 KB the recorder keeps of a large body is closed off so it can still be browsed as a tree, with a mark where it was cut
-- [ ] JSON in `.http` request bodies: highlighting, error marks, folding and formatting, with `{{variable}}` placeholders accepted
+- [x] JSON in `.http` request bodies: highlighting, error marks, folding and formatting, with `{{variable}}` placeholders accepted
 - [ ] Mocks on JSON fields: conditions on a field (`$.type == "VIP"`) as well as `bodyContains`, and response bodies that use the request's fields (`{"id": {{request.$.id}}}`)
 - [ ] Field-level assertions in tests generated from a recording: choose the fields to check (`jsonPath("$.x").value(...)`) instead of comparing the whole body, leaving out timestamps and generated IDs
