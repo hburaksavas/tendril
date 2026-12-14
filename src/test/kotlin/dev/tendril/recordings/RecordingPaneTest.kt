@@ -32,4 +32,25 @@ class RecordingPaneTest : BasePlatformTestCase() {
             assertEquals("$index", listOf("h: req$id", "{\n  \"req\": $id\n}"), shown)
         }
     }
+
+    fun `test after a replay the request and response of recordings are still shown`() {
+        val replies = mutableMapOf<Recording, (String) -> Unit>()
+        val pane = RecordingPane(project, RecordingKind.INCOMING, testRootDisposable, sendReplay = { r, done -> replies[r] = done })
+        val recordings = (1..3).map(::http)
+        pane.show(recordings)
+        UIUtil.findComponentsOfType(pane, EditorTextField::class.java).forEach { it.addNotify() }
+        val list = UIUtil.findComponentOfType(pane, JBList::class.java)!!
+        fun texts() = UIUtil.findComponentsOfType(pane, EditorTextField::class.java).map { it.text }
+        list.selectedIndex = 0
+        UIUtil.findComponentsOfType(pane, com.intellij.ui.components.ActionLink::class.java).first { it.text == "Replay request" }.doClick()
+        replies.getValue(recordings[0])("replayed")
+        assertEquals(listOf("replayed"), texts())
+        // another recording, with nothing replayed: its Replay result tab goes away and its request shows
+        list.selectedIndex = 1
+        assertEquals(listOf("h: req2", "{\n  \"req\": 2\n}"), texts())
+        // back to the replayed one, then to the third
+        list.selectedIndex = 0
+        list.selectedIndex = 2
+        assertEquals(listOf("h: req3", "{\n  \"req\": 3\n}"), texts())
+    }
 }

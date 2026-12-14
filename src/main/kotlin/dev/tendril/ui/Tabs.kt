@@ -41,9 +41,17 @@ internal class TabStrip(project: com.intellij.openapi.project.Project, parent: c
         infos.getOrNull(index)?.setText(title)
     }
 
-    /** A hidden tab keeps its place and comes back where it was. */
+    /**
+     * A hidden tab keeps its place and comes back where it was. Hiding the selected tab selects the first visible one
+     * first: JBTabs would otherwise leave the hidden tab's content on screen, over the tab it falls back to.
+     */
     fun setHidden(content: javax.swing.JComponent, hidden: Boolean) {
-        infos.firstOrNull { it.component === content }?.let { if (it.isHidden != hidden) it.isHidden = hidden }
+        val info = infos.firstOrNull { it.component === content } ?: return
+        if (info.isHidden == hidden) return
+        if (hidden && tabs.selectedInfo === info) {
+            infos.firstOrNull { it !== info && !it.isHidden }?.let { tabs.select(it, false) }
+        }
+        info.isHidden = hidden
     }
 
     fun select(content: javax.swing.JComponent) {

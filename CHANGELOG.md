@@ -3,6 +3,9 @@
 All notable changes to Tendril. The section of the version being built becomes the "What's New" text of the plugin.
 
 ## [Unreleased]
+## [0.20.1]
+### Recordings
+- Fixed: after a replay, picking another recording (or the new recording the replay made) left the Request and Response tabs blank: the Replay result tab, hidden for a recording that was not replayed, stayed on screen over them
 
 ## [0.20.0]
 
