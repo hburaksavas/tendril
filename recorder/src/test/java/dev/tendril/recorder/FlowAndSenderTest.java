@@ -64,11 +64,15 @@ class FlowAndSenderTest {
         HttpServer ide = null;
         try {
             assertTrue(Sender.active(), "optimistic until an event fails");
-            Sender.send("{\"kind\":\"hello\"}");
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            while (Sender.active() && System.nanoTime() < deadline) Thread.sleep(20);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (Sender.active() && System.nanoTime() < deadline) {
+                // announced again, as the application does: one sent while an earlier event fails is dropped with it
+                Sender.send("{\"kind\":\"hello\"}");
+                Thread.sleep(100);
+            }
             assertFalse(Sender.active(), "the IDE is away: the recorders pass everything through");
 
+            BlockingQueue<String> hellos = new LinkedBlockingQueue<>();
             BlockingQueue<String> received = new LinkedBlockingQueue<>();
             for (long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5); ide == null; ) {
                 try {
@@ -79,13 +83,14 @@ class FlowAndSenderTest {
                 }
             }
             ide.createContext("/events", exchange -> {
-                received.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                String event = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                (event.contains("hello") ? hellos : received).add(event);
                 exchange.sendResponseHeaders(204, -1);
                 exchange.close();
             });
             ide.start();
             Sender.send("{\"kind\":\"hello\"}"); // the announcement goes out even while the IDE is away
-            assertNotNull(received.poll(10, TimeUnit.SECONDS));
+            assertNotNull(hellos.poll(10, TimeUnit.SECONDS));
             deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (!Sender.active() && System.nanoTime() < deadline) Thread.sleep(20);
             assertTrue(Sender.active(), "the IDE answered: recording starts again");

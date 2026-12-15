@@ -58,6 +58,12 @@ tasks.test {
     useJUnitPlatform()
 }
 
+// The recorder keeps its state in statics, as one application has one recorder. A JVM per test class keeps the events
+// and the connection state of one class out of the next.
+tasks.withType<Test>().configureEach {
+    forkEvery = 1
+}
+
 tasks.test {
     dependsOn(tasks.jar)
     systemProperty("tendril.recorder.jar", tasks.jar.get().archiveFile.get().asFile.absolutePath)

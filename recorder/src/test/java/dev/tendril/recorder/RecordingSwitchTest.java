@@ -48,8 +48,13 @@ class RecordingSwitchTest {
         System.setProperty("tendril.recorder.token", "switch-token");
         try (var context = SpringApplication.run(TestApplication.class,
                 "--server.port=0", "--server.address=127.0.0.1")) {
-            JsonNode hello = hellos.poll(10, TimeUnit.SECONDS);
-            assertNotNull(hello);
+            // the sender's queue is shared by the tests of this JVM: a hello of an earlier test's application, whose
+            // control port is closed by now, may arrive first
+            JsonNode hello;
+            do {
+                hello = hellos.poll(10, TimeUnit.SECONDS);
+                assertNotNull(hello, "the application announces itself");
+            } while (hello.path("control").asInt() != Config.controlPort());
             assertTrue(hello.path("recording").asBoolean(), "an application starts recording");
             int control = hello.path("control").asInt();
             HttpClient client = HttpClient.newHttpClient();
