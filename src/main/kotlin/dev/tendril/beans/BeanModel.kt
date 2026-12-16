@@ -2,6 +2,7 @@ package dev.tendril.beans
 
 import com.intellij.codeInsight.AnnotationUtil
 import dev.tendril.config.firstNonBlank
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.psi.*
 import com.intellij.psi.search.GlobalSearchScope
@@ -9,6 +10,7 @@ import com.intellij.psi.search.searches.AnnotatedElementsSearch
 import com.intellij.psi.search.searches.ClassInheritorsSearch
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
+import com.intellij.psi.util.InheritanceUtil
 
 object SpringNames {
     const val COMPONENT = "org.springframework.stereotype.Component"
@@ -71,22 +73,41 @@ class InjectionPoint(
 class BeanModel(val beans: List<BeanDef>, val points: List<InjectionPoint>) {
     val pointByElement: Map<PsiVariable, InjectionPoint> = points.associateBy { it.element }
 
-    private val candidateCache = HashMap<PsiClass, List<BeanDef>>()
+    // Nothing here waits for a lock: several highlighting passes ask at once, each in a read action, and one that
+    // waits for another cannot give way to typing. At worst two of them compute the same thing.
+    private val candidateCache = java.util.concurrent.ConcurrentHashMap<PsiClass, List<BeanDef>>()
+
+    /** The beans by the name of every class and interface they are, so that a lookup does not go through all beans. */
+    private val bySuperType: Map<String, List<BeanDef>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val map = HashMap<String, MutableList<BeanDef>>()
+        for (bean in beans) {
+            ProgressManager.checkCanceled()
+            val types = LinkedHashSet<PsiClass>()
+            InheritanceUtil.getSuperClasses(bean.type, types, true)
+            types += bean.type
+            types.mapNotNullTo(LinkedHashSet()) { it.qualifiedName }.forEach { map.getOrPut(it) { mutableListOf() }.add(bean) }
+        }
+        map
+    }
 
     /** Beans whose type is [target] or a subtype of it. Call inside a read action. */
-    fun candidates(target: PsiClass): List<BeanDef> = synchronized(candidateCache) {
-        candidateCache.getOrPut(target) { beans.filter { it.type == target || it.type.isInheritor(target, true) } }
+    fun candidates(target: PsiClass): List<BeanDef> = candidateCache[target] ?: run {
+        ProgressManager.checkCanceled()
+        // the name narrows it down; another module's class of the same name is no match
+        val named = target.qualifiedName?.let { bySuperType[it].orEmpty() } ?: beans
+        val found = named.filter { it.type == target || it.type.isInheritor(target, true) }
+        candidateCache.putIfAbsent(target, found) ?: found
     }
 
     /** Bean definition element -> injection points that may receive it. */
-    val injectedInto: Map<PsiElement, List<InjectionPoint>> by lazy {
+    val injectedInto: Map<PsiElement, List<InjectionPoint>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val map = HashMap<PsiElement, MutableList<InjectionPoint>>()
         for (p in points) for (c in candidates(p.target)) map.getOrPut(c.element) { mutableListOf() }.add(p)
         map
     }
 
     /** Unambiguous, eager dependencies between beans (what a circular reference needs). */
-    private val graph: Map<BeanDef, List<BeanDef>> by lazy {
+    private val graph: Map<BeanDef, List<BeanDef>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val g = HashMap<BeanDef, MutableList<BeanDef>>()
         for (p in points) {
             if (p.lazy) continue

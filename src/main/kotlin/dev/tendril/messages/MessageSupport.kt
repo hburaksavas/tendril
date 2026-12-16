@@ -17,12 +17,17 @@ import com.intellij.codeInspection.ProblemsHolder
 import com.intellij.icons.AllIcons
 import com.intellij.lang.properties.parsing.PropertiesTokenTypes
 import com.intellij.lang.properties.psi.Property
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.TextRange
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.patterns.PlatformPatterns
 import com.intellij.patterns.XmlPatterns
 import com.intellij.patterns.uast.injectionHostUExpression
 import com.intellij.psi.*
+import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.LocalSearchScope
+import com.intellij.psi.search.PsiSearchHelper
+import com.intellij.psi.search.UsageSearchContext
 import com.intellij.psi.search.searches.ReferencesSearch
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
@@ -82,6 +87,7 @@ internal object MessageKeyPositions {
 
         // enum ErrorCode { USER_NOT_FOUND("error.user.not-found"); ... }
         if (parent is UEnumConstant) {
+            if (!MessageBundles.hasBundles(host.project)) return null
             val index = parent.valueArguments.indexOfFirst { it.sourcePsi == host }.takeIf { it >= 0 } ?: argumentIndex(host)
             return if (index >= 0 && carriesKey(parent, index)) value to valueRange else null
         }
@@ -128,7 +134,20 @@ internal object MessageKeyPositions {
                 if (!getter.hasParameters()) carriers += getter
             }
         }
-        return carriers.any { carrier -> ReferencesSearch.search(carrier).anyMatch { isMessageArgument(it.element) } }
+        // only the files that ask for a message: a getter such as getCode() has references all over a project
+        val scope = GlobalSearchScope.filesScope(parameter.project, messageFiles(parameter.project))
+        return carriers.any { carrier -> ReferencesSearch.search(carrier, scope).anyMatch { isMessageArgument(it.element) } }
+    }
+
+    /** The files that name a message call, from the word index. */
+    private fun messageFiles(project: Project): Collection<VirtualFile> = CachedValuesManager.getManager(project).getCachedValue(project) {
+        val found = LinkedHashSet<VirtualFile>()
+        for (word in listOf("getMessage", RESOLVABLE.substringAfterLast('.'))) {
+            PsiSearchHelper.getInstance(project).processCandidateFilesForText(
+                GlobalSearchScope.projectScope(project), UsageSearchContext.IN_CODE, true, word,
+            ) { found.add(it); true }
+        }
+        CachedValueProvider.Result.create(found, PsiModificationTracker.MODIFICATION_COUNT)
     }
 
     /** [element] is (part of) the first argument of a message call: `getMessage(code.getKey(), ...)`. */
@@ -238,7 +257,7 @@ class MessageKeyLineMarkerProvider : RelatedItemLineMarkerProvider() {
         val property = element.parent as? Property ?: return
         val key = property.unescapedKey ?: return
         MessageBundles.bundleOf(element.containingFile ?: return) ?: return
-        val usages = MessageUsages.find(element.project, key)
+        val usages = MessageUsages.cached(element.project, key)
         if (usages.isEmpty()) return
         result.add(
             NavigationGutterIconBuilder.create(AllIcons.Gutter.ImplementedMethod)
@@ -283,13 +302,7 @@ class MessageBundleInspection : LocalInspectionTool() {
         }
     }
 
-    private fun isUsed(project: com.intellij.openapi.project.Project, key: String): Boolean {
-        // one search per key and change of the project, shared by the locale files of the bundle
-        val cache = CachedValuesManager.getManager(project).getCachedValue(project) {
-            CachedValueProvider.Result.create(java.util.concurrent.ConcurrentHashMap<String, Boolean>(), PsiModificationTracker.MODIFICATION_COUNT)
-        }
-        return cache.getOrPut(key) { MessageUsages.find(project, key, limit = 1).isNotEmpty() }
-    }
+    private fun isUsed(project: Project, key: String): Boolean = MessageUsages.cached(project, key).isNotEmpty()
 }
 
 /** A message key in code that no bundle defines. Java and Kotlin. */

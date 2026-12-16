@@ -53,6 +53,27 @@ class CodeStructureTrackerTest : KotlinSpringTestCase() {
         assertTrue(changes { edit(file, "val p: Int", "val q: Int") })
     }
 
+    fun `test a comment or blank space between members is not a change`() {
+        val file = myFixture.configureByText("C.java", "class C { int f; int m() { return 1; } }")
+        assertFalse(changes { edit(file, "int f; ", "int f; /* a note */ ") })
+        assertFalse(changes { edit(file, "a note", "another note") })
+        assertFalse(changes { edit(file, "*/ int m", "*/\n\n    int m") })
+        // code taken out of a comment, or put into one, is
+        assertTrue(changes { edit(file, "int f;", "/* int f; */") })
+        assertTrue(changes { edit(file, "/* int f; */", "int f;") })
+        val kotlin = myFixture.configureByText("K.kt", "class K { val p: Int = 0\n fun m() { } }")
+        assertFalse(changes { edit(kotlin, "\n fun m", "\n /** a note */ fun m") })
+        assertFalse(changes { edit(kotlin, "a note", "another note") })
+    }
+
+    fun `test an edit in a file without code is not a change, a new code file is`() {
+        val yaml = myFixture.configureByText("application.yml", "server:\n  port: 8080\n")
+        assertFalse(changes { edit(yaml, "8080", "8081") })
+        val html = myFixture.configureByText("a.html", "<p>one</p>")
+        assertFalse(changes { edit(html, "one", "two") })
+        assertTrue(changes { myFixture.addFileToProject("app/New.java", "package app; class New { }") })
+    }
+
     fun `test the bean model is rebuilt only for declaration edits`() {
         val file = myFixture.addClass(
             """
@@ -67,5 +88,17 @@ class CodeStructureTrackerTest : KotlinSpringTestCase() {
 
         edit(file, "public class A", "public class B")
         assertEquals(listOf("b"), BeanModels.get(project).beans.map { it.name })
+    }
+
+    fun `test editing a bundle keeps the searched usages of its keys, editing code does not`() {
+        val bundle = myFixture.addFileToProject("messages.properties", "greeting.one=Hi\n")
+        val code = myFixture.addClass("package app; class U { String a = \"greeting.one\"; }").containingFile
+        fun usages() = dev.tendril.messages.MessageUsages.cached(project, "greeting.one")
+        val before = usages()
+        assertEquals(1, before.size)
+        edit(bundle, "Hi", "Hello")
+        assertSame(before, usages())
+        edit(code, "greeting.one", "greeting.two")
+        assertEmpty(usages())
     }
 }

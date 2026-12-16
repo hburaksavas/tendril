@@ -130,7 +130,26 @@ object MessageBundles {
 object MessageUsages {
     private val TEMPLATE_EXTENSIONS = setOf("html", "htm", "xhtml")
     private val USER_EXTENSIONS = setOf("java", "kt", "kts", "groovy") + TEMPLATE_EXTENSIONS
+    /** The languages of [USER_EXTENSIONS]. */
+    private val USER_LANGUAGES = setOf("JAVA", "kotlin", "Groovy", "HTML", "XHTML", "XML")
     private val KEY_CHAR = Regex("""[A-Za-z0-9_.\-]""")
+
+    /**
+     * What [find] gives, one search per key until code or a template changes: shared by the gutter icons and the
+     * inspection, and by the locale files. Editing the bundle itself does not search for every key in it again.
+     */
+    fun cached(project: Project, key: String): List<PsiElement> {
+        val cache = CachedValuesManager.getManager(project).getCachedValue(project) {
+            CachedValueProvider.Result.create(
+                java.util.concurrent.ConcurrentHashMap<String, List<PsiElement>>(),
+                // named, not "all but properties": every edit also counts for Language.ANY
+                PsiModificationTracker.getInstance(project).forLanguages { it.id in USER_LANGUAGES },
+                ProjectRootModificationTracker.getInstance(project),
+                VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS,
+            )
+        }
+        return cache[key] ?: find(project, key).let { cache.putIfAbsent(key, it) ?: it }
+    }
 
     /** Places that use [key]: a literal naming it, or a literal ending with one of its parents (`"status." + code`). */
     fun find(project: Project, key: String, limit: Int = 50): List<PsiElement> {

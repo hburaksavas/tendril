@@ -2,7 +2,12 @@
 
 All notable changes to Tendril. The section of the version being built becomes the "What's New" text of the plugin.
 
-## [Unreleased]
+## [0.20.2]
+### Performance
+- Typing a comment or blank space between members, or anything in a YAML, properties or HTML file, no longer makes the plugin rebuild its picture of the project's beans, endpoints, entities and configuration classes
+- Finding which beans fit which injection points is much faster in large projects (1500 beans: 0.3 s instead of 2.3 s), and highlighting passes no longer wait for each other while they do it, which could hold up a keystroke
+- Editing a message bundle no longer searches the code for every key of the file after each change
+- A string in an enum constant is looked up as a message key only in files that call `getMessage`, and only in projects with message bundles, instead of following its getter through the whole project
 ### Recordings
 - The recording you are reading stays, in the list and in the details, when newer ones push it out of the last N kept, until you select another
 - Arriving recordings no longer scroll the list back to the selected one; a list scrolled down stays on the rows it shows. Messages has the "new recordings" link too
