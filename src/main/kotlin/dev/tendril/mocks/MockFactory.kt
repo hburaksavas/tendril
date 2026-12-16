@@ -49,9 +49,9 @@ object MockFactory {
 
     private val SKIPPED_HEADERS = setOf("content-length", "transfer-encoding", "connection", "keep-alive", "date", "set-cookie", "vary")
 
-    /** A mock answering like [r] did; null when it cannot be one (a message, no response, a binary body). */
+    /** A mock answering like [r] did; null when it cannot be one (a message, no response, a binary or cut-off body). */
     fun fromRecording(r: Recording): MockDefinition? {
-        if (r.kind == RecordingKind.MESSAGE || r.status == null || r.responseBodyEncoding == "base64") return null
+        if (r.kind == RecordingKind.MESSAGE || r.status == null || r.responseBodyEncoding == "base64" || r.responseBodyTruncated) return null
         val path = runCatching { URI.create(r.url.orEmpty()).rawPath }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
         val headers = r.responseHeaders
             .filter { it.first.lowercase() !in SKIPPED_HEADERS && it.second != "***" }

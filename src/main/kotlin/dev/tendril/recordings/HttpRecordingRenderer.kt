@@ -7,7 +7,6 @@ import java.awt.Component
 import java.awt.Dimension
 import java.awt.Font
 import java.awt.FontMetrics
-import java.net.URI
 import java.util.Date
 import javax.swing.JLabel
 import javax.swing.JList
@@ -50,9 +49,7 @@ internal class HttpRecordingRenderer : JPanel(null), ListCellRenderer<Recording>
         route.font = font
         result.font = font.deriveFont(Font.BOLD)
         listOf(origin, time, duration).forEach { it.font = font }
-        val uri = value.url?.let { runCatching { URI.create(it) }.getOrNull() }
-        routeText = uri?.let { it.rawPath.orEmpty().ifEmpty { "/" } + (it.rawQuery?.let { q -> "?$q" } ?: "") }
-            ?: value.url.orEmpty()
+        routeText = RecordingText.addressOf(value.url).path
         route.text = routeText
         origin.text = originOf(value)
         method.text = value.method ?: "GET"
@@ -71,7 +68,9 @@ internal class HttpRecordingRenderer : JPanel(null), ListCellRenderer<Recording>
         time.foreground = if (isSelected) foreground else Palette.MUTED
         duration.foreground = foreground
         available = list.fixedCellWidth.takeIf { it > 0 } ?: list.width
-        toolTipText = listOf(origin.text, time.text, duration.text).filter { it.isNotEmpty() }.joinToString(" · ")
+        // the whole address first: the row shortens it
+        toolTipText = listOf("${method.text} ${value.url.orEmpty()}", origin.text, time.text, duration.text)
+            .filter { it.isNotBlank() }.joinToString(" · ")
         getAccessibleContext().accessibleName =
             listOf(method.text, routeText, result.text, origin.text, time.text, duration.text).joinToString(" ")
         return this
@@ -127,9 +126,7 @@ internal class HttpRecordingRenderer : JPanel(null), ListCellRenderer<Recording>
     companion object {
         /** The handler of an incoming request, the host of an outgoing call. */
         fun originOf(r: Recording): String = if (r.kind == RecordingKind.OUTGOING) {
-            r.url?.let { runCatching { URI.create(it) }.getOrNull() }?.let {
-                it.host.orEmpty() + if (it.port >= 0) ":${it.port}" else ""
-            }.orEmpty()
+            RecordingText.addressOf(r.url).let { it.host + it.port }
         } else r.handler.orEmpty()
     }
 

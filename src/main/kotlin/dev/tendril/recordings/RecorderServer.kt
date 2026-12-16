@@ -186,7 +186,8 @@ class RecorderServer : Disposable {
             add("contentType" to (r.contentType ?: ""))
             add("bodyEncoding" to (r.bodyEncoding ?: "text"))
             add("body" to (r.body ?: ""))
-            r.headers.forEach { (k, v) -> add("h.$k" to v) }
+            // a hidden value is left out: sending the mask would look like a real one
+            r.headers.filter { it.second != "***" }.forEach { (k, v) -> add("h.$k" to v) }
         }
         post(port, "/replay", form)
         "Republished"

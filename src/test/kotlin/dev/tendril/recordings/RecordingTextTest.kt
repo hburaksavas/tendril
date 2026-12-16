@@ -91,4 +91,44 @@ class RecordingTextTest {
         assertEquals("/playground/api/brands?x=1", RecordingText.shortUrl(incoming, RecordingKind.INCOMING))
         assertEquals("localhost/playground/api/brands?x=1", RecordingText.shortUrl(incoming, RecordingKind.OUTGOING))
     }
+
+    private fun response(extra: String) = recording("""{"kind":"http_in","method":"POST","url":"http://localhost/login","status":200,$extra}""")
+    private fun ok(body: String) = HttpResult(200, emptyList(), body, 5, body.length)
+
+    @Test
+    fun `a replay is not called different for what the recorder hid or left out`() {
+        val secret = response(""""responseBody":"{\"token\":\"***\",\"id\":1}"""")
+        assertTrue(RecordingText.comparison(secret, ok("""{"token":"abc","id":1}""")).startsWith("Same as recorded"))
+        assertTrue(RecordingText.comparison(secret, ok("""{"token":"abc","id":2}""")).startsWith("Same status, different body"))
+
+        val cut = response(""""responseBody":"{\"a\":[1,2","responseBodyTruncated":true""")
+        assertTrue(RecordingText.comparison(cut, ok("""{"a":[1,2,3]}""")).startsWith("Same as recorded, as far as"))
+        assertTrue(RecordingText.comparison(cut, ok("""{"a":[9,2,3]}""")).startsWith("Same status, different body"))
+
+        val binary = RecordingText.comparison(response(""""responseBody":"AAEC","responseBodyEncoding":"base64""""), ok("xyz"))
+        assertTrue(binary.startsWith("Same status; the binary body is not compared"))
+        assertFalse(binary.contains("AAEC"))
+    }
+
+    @Test
+    fun `a replay result names the headers it was sent without`() {
+        val text = RecordingText.comparison(incoming, HttpResult(401, emptyList(), "", 5, 0))
+        assertTrue(text.contains("Sent without authorization"))
+    }
+
+    @Test
+    fun `reads addresses java net URI has no host for`() {
+        val a = RecordingText.addressOf("http://order_service:8080/items?q=a|b")
+        assertEquals(listOf("order_service", ":8080", "/items?q=a|b"), listOf(a.host, a.port, a.path))
+        assertEquals("[::1]", RecordingText.addressOf("http://[::1]:80/x").host)
+        assertEquals("/", RecordingText.addressOf("https://u:p@host").path)
+        assertEquals("host", RecordingText.addressOf("https://u:p@host").host)
+    }
+
+    @Test
+    fun `a binary body is not written into a http file as Base64`() {
+        val text = RecordingText.httpFile(response(""""body":"AAEC","bodyEncoding":"base64""""))
+        assertFalse(text.contains("AAEC"))
+        assertTrue(text.contains("binary"))
+    }
 }

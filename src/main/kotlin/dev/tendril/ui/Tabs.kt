@@ -12,6 +12,9 @@ internal class TabStrip(project: com.intellij.openapi.project.Project, parent: c
     private val tabs = com.intellij.ui.tabs.JBTabsFactory.createTabs(project, parent)
     private val infos = mutableListOf<com.intellij.ui.tabs.TabInfo>()
 
+    /** The tab that was selected before the current one. */
+    private var previous: com.intellij.ui.tabs.TabInfo? = null
+
     val component: javax.swing.JComponent get() = tabs.component
 
     val selectedIndex: Int get() = infos.indexOf(tabs.selectedInfo).coerceAtLeast(0)
@@ -42,20 +45,29 @@ internal class TabStrip(project: com.intellij.openapi.project.Project, parent: c
     }
 
     /**
-     * A hidden tab keeps its place and comes back where it was. Hiding the selected tab selects the first visible one
-     * first: JBTabs would otherwise leave the hidden tab's content on screen, over the tab it falls back to.
+     * A hidden tab keeps its place and comes back where it was. Hiding the selected tab first goes back to the tab
+     * selected before it (else the first visible one): JBTabs would otherwise leave the hidden tab's content on screen, over the tab it falls back to.
      */
     fun setHidden(content: javax.swing.JComponent, hidden: Boolean) {
         val info = infos.firstOrNull { it.component === content } ?: return
         if (info.isHidden == hidden) return
         if (hidden && tabs.selectedInfo === info) {
-            infos.firstOrNull { it !== info && !it.isHidden }?.let { tabs.select(it, false) }
+            val back = previous?.takeIf { it !== info && !it.isHidden } ?: infos.firstOrNull { it !== info && !it.isHidden }
+            back?.let { tabs.select(it, false) }
         }
         info.isHidden = hidden
     }
 
     fun select(content: javax.swing.JComponent) {
         infos.firstOrNull { it.component === content }?.let { tabs.select(it, true) }
+    }
+
+    init {
+        tabs.addListener(object : com.intellij.ui.tabs.TabsListener {
+            override fun selectionChanged(oldSelection: com.intellij.ui.tabs.TabInfo?, newSelection: com.intellij.ui.tabs.TabInfo?) {
+                if (oldSelection != null && oldSelection !== newSelection) previous = oldSelection
+            }
+        })
     }
 
     fun onSelect(listener: () -> Unit) {
@@ -98,6 +110,14 @@ internal object Sections {
         body: javax.swing.JComponent,
     ) : com.intellij.ui.OnePixelSplitter(true, key, 0.3f) {
         private val bodyCaption = caption(bodyTitle)
+        private var headersShown = true
+
+        /** What the body's caption adds, such as that only a part of it is there. */
+        var bodyNote: String? = null
+            set(value) {
+                field = value
+                updateCaption()
+            }
 
         init {
             firstComponent = captioned(caption(headersTitle), headers)
@@ -106,8 +126,14 @@ internal object Sections {
 
         fun setHeadersShown(shown: Boolean) {
             firstComponent.isVisible = shown
-            bodyCaption.text = if (shown) bodyTitle.uppercase() else "${bodyTitle.uppercase()}   ·   NO ${headersTitle.uppercase()}"
+            headersShown = shown
+            updateCaption()
             revalidate()
+        }
+
+        private fun updateCaption() {
+            bodyCaption.text = listOfNotNull(bodyTitle, "no $headersTitle".takeIf { !headersShown }, bodyNote)
+                .joinToString("   ·   ") { it.uppercase() }
         }
     }
 }

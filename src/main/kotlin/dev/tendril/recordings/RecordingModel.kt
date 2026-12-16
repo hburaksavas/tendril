@@ -46,7 +46,13 @@ class Recording(
     val app: String? = null,
     /** A message the application sent (RabbitTemplate, KafkaTemplate) rather than one a listener received. */
     val sent: Boolean = false,
+    /** The recorder kept only the first 64 KB of the body. */
+    val bodyTruncated: Boolean = false,
+    val responseBodyTruncated: Boolean = false,
 ) {
+    /** Whether [call] was made while serving this request. Flows count from 1 in every run of an application. */
+    fun made(call: Recording): Boolean = flow > 0 && call.flow == flow && call.app == app
+
     companion object {
         fun fromJson(o: JsonObject): Recording? {
             val kind = when (o.str("kind")) {
@@ -97,6 +103,8 @@ class Recording(
                 mock = o.str("mock"),
                 app = o.str("app"),
                 sent = o.str("direction") == "out",
+                bodyTruncated = o.str("bodyTruncated") == "true",
+                responseBodyTruncated = o.str("responseBodyTruncated") == "true",
             )
         }
 

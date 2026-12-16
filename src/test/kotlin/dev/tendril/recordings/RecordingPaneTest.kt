@@ -53,4 +53,89 @@ class RecordingPaneTest : BasePlatformTestCase() {
         list.selectedIndex = 2
         assertEquals(listOf("h: req3", "{\n  \"req\": 3\n}"), texts())
     }
+
+    private fun layOut(c: java.awt.Component) {
+        c.doLayout()
+        if (c is java.awt.Container) c.components.forEach(::layOut)
+    }
+
+    private fun laidOut(pane: RecordingPane): JBList<*> {
+        pane.setSize(900, 300)
+        repeat(3) { layOut(pane) }
+        return UIUtil.findComponentOfType(pane, JBList::class.java)!!
+    }
+
+    fun `test the recording being read stays when newer ones push it out, until another is selected`() {
+        val store = RecordingStore.getInstance(project)
+        val max = store.max
+        store.max = 3
+        try {
+            val pane = RecordingPane(project, RecordingKind.INCOMING, testRootDisposable)
+            val list = UIUtil.findComponentOfType(pane, JBList::class.java)!!
+            val all = (1..6).map(::http)
+            pane.show(listOf(all[2], all[1], all[0]))
+            list.selectedIndex = 2
+            pane.show(listOf(all[3], all[2], all[1]))
+            pane.show(listOf(all[4], all[3], all[2]))
+            assertSame(all[0], list.selectedValue)
+            assertEquals(4, list.model.size)
+            list.selectedIndex = 0
+            pane.show(listOf(all[5], all[4], all[3]))
+            assertSame(all[4], list.selectedValue)
+            assertEquals(3, list.model.size)
+            // clearing takes it away too
+            pane.show(emptyList())
+            assertEquals(0, list.model.size)
+        } finally {
+            store.max = max
+        }
+    }
+
+    fun `test an arriving recording does not move a list that is scrolled down`() {
+        val pane = RecordingPane(project, RecordingKind.INCOMING, testRootDisposable)
+        val all = (1..60).map(::http).reversed()
+        pane.show(all.drop(2))
+        val list = laidOut(pane)
+        val viewport = list.parent as javax.swing.JViewport
+        val row = list.fixedCellHeight
+        assertTrue(viewport.extentSize.height in 1 until 40 * row)
+        list.selectedIndex = 0
+        viewport.viewPosition = java.awt.Point(0, 20 * row + 5)
+        val top = list.model.getElementAt(20)
+        pane.show(all)
+        assertEquals(22 * row + 5, viewport.viewPosition.y)
+        assertSame(top, list.model.getElementAt(22))
+        // at the top, the list stays there and shows what arrives
+        viewport.viewPosition = java.awt.Point(0, 0)
+        pane.show(listOf(http(99)) + all)
+        assertEquals(0, viewport.viewPosition.y)
+    }
+
+    fun `test leaving a replayed recording goes back to the tab that was open before the replay`() {
+        val replies = mutableMapOf<Recording, (String) -> Unit>()
+        val pane = RecordingPane(project, RecordingKind.INCOMING, testRootDisposable, sendReplay = { r, done -> replies[r] = done })
+        pane.show((1..2).map(::http))
+        val list = UIUtil.findComponentOfType(pane, JBList::class.java)!!
+        val tabs = generateSequence<java.awt.Component>(UIUtil.findComponentsOfType(pane, EditorTextField::class.java).first()) { it.parent }
+            .filterIsInstance<com.intellij.ui.tabs.JBTabs>().first()
+        fun tab(name: String) = tabs.tabs.first { it.text == name }
+        tabs.select(tab("Response"), false)
+        UIUtil.findComponentsOfType(pane, com.intellij.ui.components.ActionLink::class.java).first { it.text == "Replay request" }.doClick()
+        assertEquals("Replay result", tabs.selectedInfo?.text)
+        replies.values.single()("replayed")
+        list.selectedIndex = 1
+        assertEquals("Response", tabs.selectedInfo?.text)
+    }
+
+    fun `test a cut-off body is marked and cannot be replayed`() {
+        val cut = Recording.fromJson(JsonParser.parseString(
+            """{"kind":"http_in","method":"POST","url":"http://localhost/r","status":200,"body":"{\"a\":","bodyTruncated":true}""",
+        ).asJsonObject)!!
+        val pane = RecordingPane(project, RecordingKind.INCOMING, testRootDisposable)
+        pane.show(listOf(cut))
+        assertFalse(UIUtil.findComponentsOfType(pane, com.intellij.ui.components.ActionLink::class.java).first { it.text == "Replay request" }.isEnabled)
+        val labels = UIUtil.findComponentsOfType(pane, javax.swing.JLabel::class.java).map { it.text.orEmpty() }
+        assertTrue("$labels", labels.any { it.contains("FIRST 64 KB") })
+        assertTrue("$labels", labels.any { it.startsWith("Only the first 64 KB") })
+    }
 }

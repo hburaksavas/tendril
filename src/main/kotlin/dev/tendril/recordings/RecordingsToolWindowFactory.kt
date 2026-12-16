@@ -47,6 +47,8 @@ import dev.tendril.http.ParsedRequest
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.datatransfer.StringSelection
+import com.google.gson.JsonElement
+import com.google.gson.JsonParser
 import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -225,6 +227,8 @@ internal class RecordingPane(
             return if (getCellBounds(index, index)?.contains(location) == true) index else -1
         }
     }
+    /** The recordings as the store last had them; [shown] can hold one more, see [show]. */
+    private var stored: List<Recording> = emptyList()
     private var shown: List<Recording> = emptyList()
     private var shownRecording: Recording? = null
     private val replayResults = mutableMapOf<Recording, String>()
@@ -389,9 +393,13 @@ internal class RecordingPane(
 
     fun show(recordings: List<Recording>) {
         // The window refreshes on a timer; rebuilding identical content would reset what the user is reading.
-        if (recordings.size == shown.size && recordings.indices.all { recordings[it] === shown[it] }) return
+        if (recordings.size == stored.size && recordings.indices.all { recordings[it] === stored[it] }) return
+        stored = recordings
         val selected = list.selectedValue
-        if (kind != RecordingKind.MESSAGE && selected != null && selected in recordings) {
+        // newer recordings push the oldest out of a full store: the one being read stays until another is selected
+        val pushedOut = selected != null && selected !in recordings && recordings.size >= RecordingStore.getInstance(project).max
+        val kept = if (pushedOut) recordings + selected!! else recordings
+        if (selected != null && selected in kept) {
             val now = recordings.toHashSet()
             val before = shown.toHashSet()
             pendingRecordings.retainAll(now)
@@ -399,9 +407,9 @@ internal class RecordingPane(
         } else {
             pendingRecordings.clear()
         }
-        replayResults.keys.retainAll(recordings.toSet())
-        shown = recordings
-        refreshList()
+        replayResults.keys.retainAll(kept.toSet())
+        shown = kept
+        refreshList(arrived = true)
     }
 
     fun showRoute(endpoint: Endpoint) {
@@ -418,7 +426,8 @@ internal class RecordingPane(
         refreshList()
     }
 
-    private fun refreshList() {
+    /** [arrived]: the filters are the same and only recordings came or went, so the list stays where it was scrolled to. */
+    private fun refreshList(arrived: Boolean = false) {
         val query = pathSearch.text.trim()
         val recordings = shown.filter { recording ->
             val matchesPath = query.isEmpty() || filterText(recording).contains(query, ignoreCase = true)
@@ -427,6 +436,12 @@ internal class RecordingPane(
         }
         updateEmptyText()
         val selected = list.selectedValue
+        val viewport = list.parent as? javax.swing.JViewport
+        val top = viewport?.viewPosition?.y ?: 0
+        val rowHeight = list.fixedCellHeight.coerceAtLeast(1)
+        // scrolled down: the row at the top stays there. At the top: new rows show, and the selection stays in sight if it was
+        val anchor = if (arrived && top > 0) (top / rowHeight).takeIf { it < model.size }?.let { model.getElementAt(it) } else null
+        val selectionInSight = list.selectedIndex.let { it >= 0 && it * rowHeight < top + (viewport?.extentSize?.height ?: 0) }
         if (kind == RecordingKind.MESSAGE) {
             renderer.painter.font = list.font
             renderer.painter.badgeWidth = renderer.painter.badgeColumn(recordings.map { it.transport.orEmpty().uppercase() })
@@ -440,8 +455,18 @@ internal class RecordingPane(
             updateRowHeight() // the font may have changed with the IDE's zoom or theme
             // one new model instead of one event per row: with a selection, every added row made the list measure them all
             list.model = DefaultListModel<Recording>().apply { addAll(recordings) }
-            list.setSelectedValue(selected, true)
+            list.setSelectedValue(selected, !arrived)
             if (list.selectedIndex < 0 && model.size > 0) list.selectedIndex = 0
+            if (arrived && viewport != null) {
+                val index = anchor?.let { recordings.indexOf(it) } ?: -1
+                if (index >= 0) {
+                    // the list has not been laid out with its new rows yet, and the viewport does not scroll past its size
+                    list.size = java.awt.Dimension(list.width, maxOf(list.preferredSize.height, viewport.extentSize.height))
+                    viewport.viewPosition = java.awt.Point(viewport.viewPosition.x, index * list.fixedCellHeight + top % rowHeight)
+                } else if (selectionInSight) {
+                    list.ensureIndexIsVisible(list.selectedIndex)
+                }
+            }
         } finally {
             rebuilding = false
         }
@@ -505,7 +530,11 @@ internal class RecordingPane(
         val r = list.selectedValue
         pendingRecordings.remove(r)
         updateNewRecordings()
-        if (shownOnce && r === shownRecording) return // same recording: keep the scroll position of the editors
+        if (shownOnce && r === shownRecording) {
+            // same recording: keep the scroll position of the editors; a call it made may have arrived since
+            showTimeline(r)
+            return
+        }
         shownOnce = true
         shownRecording = r
         replayButton.isEnabled = r != null && r !in replaying && canReplay(r)
@@ -516,6 +545,7 @@ internal class RecordingPane(
         hint.text = if (r != null && !canReplay(r)) cannotReplay(r) else " "
         hint.isVisible = hint.text.isNotBlank()
         summary.clear()
+        summary.toolTipText = r?.url // the title is cut off in a narrow window
         facts.clear()
         if (r == null) {
             summary.append("Select a recording to see it here", SimpleTextAttributes.GRAYED_ATTRIBUTES)
@@ -565,8 +595,13 @@ internal class RecordingPane(
         responseSections.setHeadersShown(
             r == null || (if (kind == RecordingKind.MESSAGE) r.headers.isNotEmpty() else r.responseHeaders.isNotEmpty()),
         )
+        requestSections?.bodyNote = r?.let { RecordingText.bodyNote(it.bodyEncoding, it.bodyTruncated) }
+        responseSections.bodyNote = r?.let {
+            if (kind == RecordingKind.MESSAGE) RecordingText.bodyNote(it.bodyEncoding, it.bodyTruncated)
+            else RecordingText.bodyNote(it.responseBodyEncoding, it.responseBodyTruncated)
+        }
         if (kind == RecordingKind.INCOMING) {
-            timeline.show(r?.let { Waterfall.build(it, RecordingStore.getInstance(project).snapshot(RecordingKind.OUTGOING)) }.orEmpty())
+            showTimeline(r)
             val queries = r?.sql.orEmpty()
             val count = queries.sumOf { it.count }
             details.setTitle(4, if (count > 0) "SQL ($count)" else "SQL")
@@ -581,6 +616,11 @@ internal class RecordingPane(
             }
             Editors.show(sql, text, PlainTextFileType.INSTANCE)
         }
+    }
+
+    private fun showTimeline(r: Recording?) {
+        if (kind != RecordingKind.INCOMING) return
+        timeline.show(r?.let { Waterfall.build(it, RecordingStore.getInstance(project).snapshot(RecordingKind.OUTGOING)) }.orEmpty())
     }
 
     /** Asks, then removes the recordings of this tab that were there when asked; ones that arrive meanwhile stay. */
@@ -618,14 +658,16 @@ internal class RecordingPane(
         }
     }
 
-    private fun canReplay(r: Recording): Boolean = when (kind) {
+    private fun canReplay(r: Recording): Boolean = !r.bodyTruncated && when (kind) {
         RecordingKind.MESSAGE -> r.replayable
         else -> r.bodyEncoding != "base64" && !r.url.isNullOrEmpty()
     }
 
-    private fun cannotReplay(r: Recording): String = when (kind) {
-        RecordingKind.MESSAGE -> if (r.sent) "This message was sent as an object and serialized afterwards, so it cannot be republished as it was."
+    private fun cannotReplay(r: Recording): String = when {
+        r.bodyTruncated -> "Only the first 64 KB of the body were recorded, so it cannot be sent again."
+        kind == RecordingKind.MESSAGE -> if (r.sent) "This message was sent as an object and serialized afterwards, so it cannot be republished as it was."
         else "This message was deserialized into an object, so it cannot be republished as it was."
+        r.url.isNullOrEmpty() -> "The address was not recorded, so it cannot be sent again."
         else -> "The body is binary and cannot be replayed."
     }
 
@@ -654,7 +696,8 @@ internal class RecordingPane(
 
     /** A replay is a real request: ask before it goes to anything but this machine. */
     private fun confirmTarget(r: Recording): Boolean {
-        val host = runCatching { URI.create(r.url ?: "").host }.getOrNull() ?: return true
+        // not URI.host, which knows no host in http://order_service/: that would send without asking
+        val host = RecordingText.addressOf(r.url).host
         if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]") return true
         return Messages.showYesNoDialog(
             project, "This sends a real ${r.method} request to $host. Continue?", "Replay request", Messages.getWarningIcon(),
@@ -702,11 +745,29 @@ internal object RecordingText {
         return pattern == endpoint.path
     }
 
-    fun shortUrl(r: Recording, kind: RecordingKind): String {
-        val uri = runCatching { URI.create(r.url ?: "") }.getOrNull() ?: return r.url.orEmpty()
-        val path = (uri.rawPath ?: "") + (uri.rawQuery?.let { "?$it" } ?: "")
-        return if (kind == RecordingKind.OUTGOING) "${uri.host ?: ""}$path" else path
+    /** The parts of a recorded address: [port] with its colon or empty, [path] with the query. */
+    class Address(val host: String, val port: String, val path: String)
+
+    private val ADDRESS = Regex("""^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/?#@]*@)?(\[[^]]*]|[^/?#:]*)(:\d+)?([^#]*)""")
+
+    /**
+     * Reads any recorded address, also what [URI] refuses: a host with an underscore (`order_service`, common with
+     * Docker), or a query with characters that are not escaped.
+     */
+    fun addressOf(url: String?): Address {
+        val match = ADDRESS.find(url.orEmpty()) ?: return Address("", "", url.orEmpty())
+        val (host, port, path) = match.destructured
+        return Address(host, port, if (path.startsWith("/")) path else "/$path")
     }
+
+    fun shortUrl(r: Recording, kind: RecordingKind): String {
+        val address = addressOf(r.url)
+        return if (kind == RecordingKind.OUTGOING) address.host + address.path else address.path
+    }
+
+    /** What a body's caption says of it: that it is binary, or cut off. */
+    fun bodyNote(encoding: String?, truncated: Boolean): String? =
+        listOfNotNull("binary, as Base64".takeIf { encoding == "base64" }, "first 64 KB".takeIf { truncated }).joinToString(", ").ifEmpty { null }
 
     /** The Request tab: the body, formatted (method and address are in the title); for a message, its routing facts. */
     fun request(r: Recording): String = buildString {
@@ -750,11 +811,13 @@ internal object RecordingText {
     /** The request as a `.http` request; masked headers become a placeholder comment. */
     fun httpFile(r: Recording): String = buildString {
         append("### ${r.handler ?: r.client ?: "Recorded request"}\n")
+        if (r.bodyTruncated) append("# Only the first 64 KB of the body were recorded\n")
+        if (r.bodyEncoding == "base64") append("# The body is binary and is left out\n")
         append("${r.method} ${r.url}\n")
         r.headers.filter { it.first.lowercase() !in SKIP_ON_REPLAY }.forEach { (name, value) ->
             if (value == "***") append("# $name: {{${name.replace(Regex("[^A-Za-z0-9]+"), "_")}}}\n") else append("$name: $value\n")
         }
-        r.body?.let { append("\n").append(it).append('\n') }
+        r.body?.takeIf { r.bodyEncoding != "base64" }?.let { append("\n").append(it).append('\n') }
     }
 
     fun asRequest(r: Recording): ParsedRequest = ParsedRequest(
@@ -764,22 +827,54 @@ internal object RecordingText {
         body = r.body,
     )
 
+    /** What a replay of [r] could not send as it was, because the recorder hides secrets; null when nothing. */
+    private fun hidden(r: Recording): String? {
+        val headers = r.headers.filter { it.second == HIDDEN }.map { it.first }.distinct()
+        return listOfNotNull(
+            headers.takeIf { it.isNotEmpty() }?.let { "Sent without ${it.joinToString()}: the recorder hides secrets" },
+            "The body was sent with \"$HIDDEN\" where the recorder hides secrets".takeIf { r.body?.contains("\"$HIDDEN\"") == true },
+        ).joinToString("\n").ifEmpty { null }
+    }
+
+    private const val HIDDEN = "***"
+
+    /** Whether [now] is the JSON [recorded] was, whatever it holds where the recorder hid a secret. */
+    private fun matches(recorded: JsonElement, now: JsonElement): Boolean = when {
+        recorded.isJsonPrimitive && recorded.asString == HIDDEN -> true
+        recorded.isJsonObject && now.isJsonObject -> recorded.asJsonObject.keySet() == now.asJsonObject.keySet() &&
+            recorded.asJsonObject.entrySet().all { (key, value) -> matches(value, now.asJsonObject.get(key)) }
+        recorded.isJsonArray && now.isJsonArray -> recorded.asJsonArray.size() == now.asJsonArray.size() &&
+            recorded.asJsonArray.zip(now.asJsonArray).all { (a, b) -> matches(a, b) }
+        else -> recorded == now
+    }
+
     /** The replay result next to what was recorded. */
     fun comparison(recorded: Recording, now: HttpResult): String = buildString {
         val sameStatus = recorded.status == now.status
-        val before = recorded.responseBody?.let { HttpExecutor.pretty(it).trim() }
+        val binary = recorded.responseBodyEncoding == "base64"
+        val before = recorded.responseBody?.let { if (binary) it else HttpExecutor.pretty(it).trim() }
         val after = HttpExecutor.pretty(now.body).trim()
-        val sameBody = before == after || (before == null && after.isEmpty())
+        val sameBody = when {
+            before == null -> after.isEmpty()
+            // a character cut in half at the end reads as U+FFFD
+            recorded.responseBodyTruncated -> now.body.startsWith(recorded.responseBody.trimEnd('\uFFFD'))
+            else -> before == after || before.contains("\"$HIDDEN\"") &&
+                runCatching { matches(JsonParser.parseString(before), JsonParser.parseString(after)) }.getOrDefault(false)
+        }
         append(
             when {
-                sameStatus && sameBody -> "Same as recorded\n"
-                sameStatus -> "Same status, different body\n"
-                else -> "Different: recorded ${recorded.status ?: "no response"}, now ${now.status}\n"
+                !sameStatus -> "Different: recorded ${recorded.status ?: "no response"}, now ${now.status}\n"
+                binary -> "Same status; the binary body is not compared\n"
+                sameBody && recorded.responseBodyTruncated -> "Same as recorded, as far as the recording goes (the first 64 KB)\n"
+                sameBody -> "Same as recorded\n"
+                else -> "Same status, different body\n"
             },
         )
-        append("${now.status} ${HttpExecutor.reason(now.status)}   ${now.millis} ms\n\n")
+        append("${now.status} ${HttpExecutor.reason(now.status)}   ${now.millis} ms\n")
+        hidden(recorded)?.let { append(it).append('\n') }
+        append('\n')
         now.headers.forEach { append("${it.first}: ${it.second}\n") }
-        append("\n").append(after).append('\n')
-        if (!sameBody && before != null) append("\n--- recorded body ---\n").append(before).append('\n')
+        append("\n").append(if (binary && sameStatus) "Binary body, ${now.bytes} bytes" else after).append('\n')
+        if (!sameBody && !binary && before != null) append("\n--- recorded body ---\n").append(before).append('\n')
     }
 }

@@ -40,17 +40,15 @@ object Waterfall {
                 root = true,
             ),
         )
-        if (root.flow > 0) {
-            outgoing.filter { it.flow == root.flow }.sortedBy { it.time }.forEach {
-                bars += WaterfallBar(
-                    label = it.client ?: RecordingText.shortUrl(it, RecordingKind.OUTGOING),
-                    badge = it.method ?: "GET",
-                    startMs = (it.time - root.time).coerceAtLeast(0),
-                    durationMs = it.durationMs,
-                    failed = it.error != null || (it.status ?: 0) >= 400,
-                    root = false,
-                )
-            }
+        outgoing.filter { root.made(it) }.sortedBy { it.time }.forEach {
+            bars += WaterfallBar(
+                label = it.client ?: RecordingText.shortUrl(it, RecordingKind.OUTGOING),
+                badge = it.method ?: "GET",
+                startMs = (it.time - root.time).coerceAtLeast(0),
+                durationMs = it.durationMs,
+                failed = it.error != null || (it.status ?: 0) >= 400,
+                root = false,
+            )
         }
         return bars
     }

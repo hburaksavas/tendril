@@ -54,4 +54,10 @@ class WaterfallTest : TestCase() {
     fun `test there is no self time without calls`() {
         assertNull(Waterfall.selfTime(Waterfall.build(root, emptyList())))
     }
+
+    fun `test a call of another run with the same flow number is left out`() {
+        val mine = recording("""{"kind":"http_in","time":1000,"flow":7,"method":"GET","url":"http://localhost/a","app":"run-2"}""")
+        val bars = Waterfall.build(mine, listOf(call(1050, 10, extra = ""","app":"run-1""""), call(1060, 10, extra = ""","app":"run-2"""")))
+        assertEquals(listOf(0L, 60L), bars.map { it.startMs })
+    }
 }

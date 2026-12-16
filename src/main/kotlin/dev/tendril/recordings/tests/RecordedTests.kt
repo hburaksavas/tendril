@@ -57,6 +57,7 @@ object RecordedTests {
         val status = r.status ?: error("No response was recorded for this request.")
         require(r.bodyEncoding != "base64") { "The request body is binary and cannot be written into a test." }
         require(r.responseBodyEncoding != "base64") { "The response body is binary and cannot be expected in a test." }
+        require(!r.bodyTruncated) { "Only the first 64 KB of the request body were recorded, so a test cannot send it." }
 
         val candidates = EndpointScanner.cached(project).filter { RecordingText.matchesRoute(r, it) }
         val byHandler = candidates.filter { r.handler == "${it.className.substringAfterLast('.')}.${it.methodName}" }
@@ -82,7 +83,8 @@ object RecordedTests {
         val headers = r.headers.filter { it.first.lowercase() !in SKIPPED && it.second != "***" }
         val contentType = r.headers.firstOrNull { it.first.equals("Content-Type", ignoreCase = true) }?.second
         val responseType = r.responseHeaders.firstOrNull { it.first.equals("Content-Type", ignoreCase = true) }?.second
-        val responseBody = r.responseBody?.takeIf { it.isNotEmpty() }
+        val responseBody = r.responseBody?.takeIf { it.isNotEmpty() && !r.responseBodyTruncated }
+        if (r.responseBodyTruncated) notes += "Only the first 64 KB of the response were recorded: its body is not checked"
         val json = responseBody != null && (responseType?.contains("json", ignoreCase = true) == true ||
             HttpExecutor.pretty(responseBody) != responseBody || responseBody.trim().let { it.startsWith("{") || it.startsWith("[") })
         if (responseBody?.contains("\"***\"") == true) notes += "The recorder masked secret fields (\"***\") of the response: adjust the expected body"
@@ -132,8 +134,7 @@ object RecordedTests {
     private fun stubsFor(
         project: Project, r: Recording, outgoing: List<Recording>, kotlin: Boolean, imports: MutableSet<String>,
     ): Pair<List<MockedClient>, List<Stub>> {
-        if (r.flow <= 0) return emptyList<MockedClient>() to emptyList()
-        val calls = outgoing.filter { it.flow == r.flow }.sortedBy { it.time }
+        val calls = outgoing.filter { r.made(it) }.sortedBy { it.time }
         if (calls.isEmpty()) return emptyList<MockedClient>() to emptyList()
         val methods = HashMap<String, PsiMethod>()
         for (def in FeignScanner.cached(project)) {
@@ -159,6 +160,7 @@ object RecordedTests {
                 when {
                     call.error != null -> notes += "$which failed when recorded (${call.error}): stub it with willThrow(...)"
                     (call.status ?: 0) >= 400 -> notes += "$which returned ${call.status} when recorded, which Feign throws: stub it with willThrow(...)"
+                    call.responseBodyTruncated -> notes += "$which answered more than the 64 KB that are recorded: stub it by hand"
                     else -> valueOf(method.returnType, call, kotlin, imports)
                         .onSuccess { if (it != null) values += it else notes += "$which returns nothing: no stub needed" }
                         .onFailure { notes += "$which: ${it.message}" }

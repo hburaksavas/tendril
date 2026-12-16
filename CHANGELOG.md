@@ -3,6 +3,16 @@
 All notable changes to Tendril. The section of the version being built becomes the "What's New" text of the plugin.
 
 ## [Unreleased]
+### Recordings
+- The recording you are reading stays, in the list and in the details, when newer ones push it out of the last N kept, until you select another
+- Arriving recordings no longer scroll the list back to the selected one; a list scrolled down stays on the rows it shows. Messages has the "new recordings" link too
+- Fixed: the Timeline and Generate Test mixed in Feign calls of another application, or of the run before a restart, that happened to have the same flow number
+- A body the recorder cut off at 64 KB says so in its caption ("first 64 KB"), and a binary one that it is Base64. A cut-off request or message is no longer sent again or put into a test, and a cut-off response no longer becomes a broken mock
+- The replay result no longer says "different body" for what the recorder hid (`***`), cut off or recorded as binary, and it names the headers it was sent without, such as Authorization. Republishing a message leaves hidden headers out instead of sending `***`
+- Leaving a replayed recording goes back to the tab that was open before the replay
+- Calls to hosts such as `order_service` show their host, and sending them again asks first as for any other host
+- The whole address is in the tooltip of a row and of the details' title; "Open as .http" leaves a binary body out, with a note
+
 ## [0.20.1]
 ### Recordings
 - Fixed: after a replay, picking another recording (or the new recording the replay made) left the Request and Response tabs blank: the Replay result tab, hidden for a recording that was not replayed, stayed on screen over them
