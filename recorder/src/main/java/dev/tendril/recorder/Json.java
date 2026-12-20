@@ -33,7 +33,7 @@ final class Json {
      * application known to the IDE, not only the periodic hello.
      */
     Json source() {
-        str("project", Config.project()).str("app", Config.instance());
+        num("protocolVersion", 1).str("project", Config.project()).str("app", Config.instance());
         int control = Config.controlPort();
         if (control > 0) {
             num("control", control).str("name", Config.name());

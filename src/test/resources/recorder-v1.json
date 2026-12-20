@@ -1,0 +1,1 @@
+{"kind":"http_in","protocolVersion":1,"flow":7,"app":"orders","time":1000,"durationMs":300,"method":"GET","url":"http://localhost/orders","status":200}

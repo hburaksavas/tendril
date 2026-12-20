@@ -1,6 +1,8 @@
 # Tendril
 
-Spring Boot tooling for IntelliJ IDEA that works without an Ultimate subscription, in Java and Kotlin.
+See what your Spring Boot application actually does. Trace requests, inspect SQL, replay calls, mock dependencies and generate tests in IntelliJ IDEA. Supports Java and Kotlin without an Ultimate subscription.
+
+[Development roadmap](ROADMAP.md)
 
 | | |
 |---|---|
@@ -13,9 +15,30 @@ Spring Boot tooling for IntelliJ IDEA that works without an Ultimate subscriptio
 
 See [CHANGELOG.md](CHANGELOG.md) for what each release contains.
 
-## Requirements
+## Investigate a request
+
+1. Start the application with the Tendril recorder. For a custom launch, choose **Recordings → Copy Agent Argument**, add the copied argument to the JVM options and restart the application.
+2. Exercise an endpoint and select the request under **Incoming**. Open **Timeline** for Feign calls and aggregate SQL time. Use the source action to jump to the controller.
+3. Check **SQL** for counts and elapsed time per template. A SELECT executed at least five times is marked as a possible N+1. Loops and retries can also cause repeats. SQL summaries have no individual start times.
+4. Choose **Generate Test** to create a Java or Kotlin MockMvc test with recorded Feign stubs. You can skip the response body assertion, name JSON keys to omit at every nesting level, or extract the request body into a local variable. Review the generated assertions before committing.
+
+### Multiple applications
+
+Run the services in the same IDE project. Timeline links a Feign call to a unique incoming recording in another application when both carry the same W3C version 00 trace and parent span IDs. Remote bars use recorded wall clocks. Tendril does not inject headers. Missing headers, ambiguous retries and evicted recordings can leave gaps.
+
+The application selector shows queue occupancy and cumulative lost events from the latest recorder heartbeat. Lost events include rejected enqueues, serialization and delivery failures, discarded backlog and failed announcements. Requests skipped before capture are outside this count. The IDE accepts protocol v1 and legacy unversioned events.
+
+### Explore dependencies and data
+
+Select a bean in **Spring Beans** to see candidate dependencies (→), possible consumers (←) and detected eager cycles. These edges come from source analysis. Conditional beans can differ at runtime.
+
+In **App Data → Redis**, the latest search and key selection take precedence over late replies.
+
+### SQL capture
 
 Incoming HTTP recordings carry SQL summaries by default. To turn them off, clear "Record the SQL of incoming requests" in Settings | Tools | Tendril | Recorder, or set `tendril.recorder.sql=false` in the application configuration. The SQL tab counts synchronous JDBC prepared-statement executions and shows total execution time by template. It does not collect bound parameters. Complex SQL text may be omitted. Replay the request and inspect the new incoming recording to compare counts and timings.
+
+## Requirements
 
 IntelliJ IDEA 2025.3 or later (build 253+). The Maven integration of the recorder needs the bundled Maven plugin; everything else works without it.
 

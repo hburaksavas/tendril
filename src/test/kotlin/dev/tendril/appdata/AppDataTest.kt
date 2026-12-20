@@ -286,6 +286,29 @@ class AppDataTest : SpringTestCase() {
         waitFor { console.statusText.startsWith("The application is not connected") }
     }
 
+    fun `test redis discards a pending read after clearing selection`() {
+        val release = java.util.concurrent.CountDownLatch(1)
+        val calls = fakeApplication { _, form ->
+            if (form["op"] == "scan") 200 to """{"keys":[["cart","string","-1"]],"truncated":false}"""
+            else {
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                200 to """{"key":"cart","type":"string","ttl":-1,"value":"old","editable":true}"""
+            }
+        }
+        val panel = RedisPanel(project)
+        Disposer.register(testRootDisposable, panel)
+        panel.scan()
+        waitFor { panel.keys.rowCount == 1 }
+        panel.keys.setRowSelectionInterval(0, 0)
+        waitFor { calls.size == 2 }
+        panel.keys.clearSelection()
+        release.countDown()
+        panel.scan()
+        waitFor { calls.size == 3 && !panel.keys.isRowSelected(0) }
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        assertEquals("Select a key", panel.title.text)
+    }
+
     fun `test the schema and redis tabs read from the application`() {
         val calls = fakeApplication { path, form ->
             200 to when {

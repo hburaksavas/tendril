@@ -211,6 +211,10 @@ class BeanInspectionsTest : SpringTestCase() {
             CircularDependencyInspection(),
         )
         assertTrue(messages.toString(), messages.any { it.contains("Circular bean dependency") })
+        val model = BeanModels.get(project)
+        val bean = model.beans.single { it.type.name == "A" }
+        val graph = dependencyGraph(model, bean, model.points.filter { it.owner == bean })
+        assertTrue(graph, graph.contains("Cycle") && graph.contains("← b") && graph.contains("→ b"))
     }
 
     fun `test lazy breaks the cycle`() {

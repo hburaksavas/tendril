@@ -46,6 +46,7 @@ internal class BeanRow(
     val module: String?,
     val injectedInto: Int,
     val pointer: SmartPsiElementPointer<PsiElement>?,
+    val graph: String = "",
 )
 
 /** "Spring Beans" tool window: every bean the project defines, searchable, double-click to open. */
@@ -99,7 +100,15 @@ internal class BeansPanel(private val project: Project) : JPanel(BorderLayout())
         }
         add(top, BorderLayout.NORTH)
         add(ScrollPaneFactory.createScrollPane(list, true), BorderLayout.CENTER)
-        add(status, BorderLayout.SOUTH)
+        val graph = javax.swing.JTextArea(5, 0).apply { isEditable = false }
+        list.addListSelectionListener {
+            graph.text = list.selectedValue?.graph.orEmpty()
+            graph.caretPosition = 0
+        }
+        add(JPanel(BorderLayout()).apply {
+            add(ScrollPaneFactory.createScrollPane(graph, true), BorderLayout.CENTER)
+            add(status, BorderLayout.SOUTH)
+        }, BorderLayout.SOUTH)
     }
 
     override fun dispose() {}
@@ -120,12 +129,14 @@ internal class BeansPanel(private val project: Project) : JPanel(BorderLayout())
     private fun rows(): List<BeanRow> {
         val beans = BeanModels.get(project)
         val pointers = SmartPointerManager.getInstance(project)
+        val dependencies = beans.points.groupBy { it.owner }
         return beans.beans.map {
             BeanRow(
                 it.name, it.type.name ?: "?", it.label,
                 ModuleUtilCore.findModuleForPsiElement(it.element)?.name,
                 beans.injectedInto[it.element]?.size ?: 0,
                 pointers.createSmartPsiElementPointer(it.element),
+                graph = dependencyGraph(beans, it, dependencies[it].orEmpty()),
             )
         }.sortedWith(compareBy({ it.label }, { it.name }))
     }
@@ -202,5 +213,18 @@ internal class BeansPanel(private val project: Project) : JPanel(BorderLayout())
     private fun navigate() {
         val pointer = list.selectedValue?.pointer ?: return
         dev.tendril.readInBackground(project, this, { dev.tendril.descriptorOf(pointer.element) }) { it?.navigate(true) }
+    }
+}
+
+internal fun dependencyGraph(model: BeanModel, bean: BeanDef, points: List<InjectionPoint>): String = buildString {
+    appendLine(bean.name + if (bean.conditional) " (conditional)" else "")
+    for (point in points) {
+        val targets = model.candidates(point.target)
+        val names = targets.joinToString { it.name }.ifEmpty { "unresolved" }
+        appendLine("  → $names (${point.name}, ${point.kind})")
+        model.cycleDescription(point)?.let { appendLine("    Cycle · $it") }
+    }
+    model.injectedInto[bean.element].orEmpty().map { it.owner.name }.distinct().forEach {
+        appendLine("  ← $it")
     }
 }

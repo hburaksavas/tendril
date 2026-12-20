@@ -29,7 +29,8 @@ object Waterfall {
      * The request [root] and every outgoing call recorded in the same flow (the recorder ties calls made while serving
      * a request to that request). Calls are placed by their start time relative to the request, in start order.
      */
-    fun build(root: Recording, outgoing: List<Recording>): List<WaterfallBar> {
+    fun build(root: Recording, outgoing: List<Recording>, incoming: List<Recording> = emptyList(),
+              appNames: Map<String, String> = emptyMap()): List<WaterfallBar> {
         val bars = mutableListOf(
             WaterfallBar(
                 label = root.handler ?: RecordingText.shortUrl(root, RecordingKind.INCOMING),
@@ -50,7 +51,28 @@ object Waterfall {
                 root = false,
             )
         }
-        return bars
+        if (bars.size > 1 && incoming.isNotEmpty() && root.app != null) {
+            val byParent = incoming.filter { it.app != null }.groupBy { it.traceParent() }
+            val calls = outgoing.groupBy { it.app to it.flow }
+            val pending = ArrayDeque(listOf(root))
+            val visited = mutableSetOf(root)
+            while (pending.isNotEmpty()) {
+                val parent = pending.removeFirst()
+                if (parent.flow <= 0) continue
+                for (call in calls[parent.app to parent.flow].orEmpty()) {
+                    val span = call.traceParent() ?: continue
+                    val child = byParent[span]?.singleOrNull() ?: continue
+                    if (child.app == parent.app || !visited.add(child)) continue
+                    pending.addLast(child)
+                    val target = child.handler ?: RecordingText.shortUrl(child, RecordingKind.INCOMING)
+                    val label = appNames[child.app]?.let { "$it · $target" } ?: target
+                    bars += WaterfallBar(label,
+                        "REMOTE", (child.time - root.time).coerceAtLeast(0), child.durationMs,
+                        (child.status ?: 0) >= 500, false)
+                }
+            }
+        }
+        return bars.sortedBy { it.startMs }
     }
 
     /** The length of the axis: the longest end, so that no bar leaves the chart. */
@@ -59,7 +81,7 @@ object Waterfall {
     /** The part of the request the calls do not account for, or null when there are no calls. Overlaps count once. */
     fun selfTime(bars: List<WaterfallBar>): Long? {
         val root = bars.firstOrNull { it.root } ?: return null
-        val calls = bars.filter { !it.root }.sortedBy { it.startMs }
+        val calls = bars.filter { !it.root && it.badge != "REMOTE" }.sortedBy { it.startMs }
         if (calls.isEmpty()) return null
         var covered = 0L
         var end = 0L
@@ -162,4 +184,13 @@ internal class WaterfallPanel : JPanel() {
         val CALL = JBColor(0x8E6FD8, 0x9B7FE0)
         val FAILED = JBColor(0xD64545, 0xE06C6C)
     }
+}
+
+private val traceHeader = Regex("00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}")
+
+private fun Recording.traceParent(): String? {
+    val value = headers.singleOrNull { it.first.equals("traceparent", true) }?.second ?: return null
+    val match = traceHeader.matchEntire(value) ?: return null
+    if (match.groupValues.drop(1).any { id -> id.all { it == '0' } }) return null
+    return value.dropLast(3)
 }

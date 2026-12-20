@@ -13,7 +13,7 @@ import javax.swing.JComponent
 
 /**
  * Which of the project's running applications replays of messages, App Data, Run Now and new messages go to. Shown
- * only while more than one application of the project runs with the recorder; mocks go to all of them.
+ * for multiple applications or delivery statistics; mocks go to all of them.
  */
 class RunningAppChooser(private val project: Project) : ComboBoxAction(), DumbAware {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
@@ -21,8 +21,8 @@ class RunningAppChooser(private val project: Project) : ComboBoxAction(), DumbAw
     override fun update(e: AnActionEvent) {
         val store = RecordingStore.getInstance(project)
         val apps = store.connectedApps()
-        e.presentation.isVisible = apps.size > 1
-        e.presentation.text = store.chosenApp()?.label ?: "No application"
+        e.presentation.isVisible = apps.size > 1 || apps.singleOrNull()?.delivery != null
+        e.presentation.text = store.chosenApp()?.let { app -> app.label + app.delivery?.let { "  $it" }.orEmpty() } ?: "No application"
         e.presentation.description = "The application that App Data, Run Now, new messages and message replays go to"
         e.presentation.icon = AllIcons.Nodes.Services
     }
@@ -32,7 +32,7 @@ class RunningAppChooser(private val project: Project) : ComboBoxAction(), DumbAw
         val chosen = store.chosenApp()?.id
         return DefaultActionGroup().apply {
             for (app in store.connectedApps()) {
-                add(object : DumbAwareToggleAction(app.label + (app.pid?.let { "  (pid $it)" } ?: "")) {
+                add(object : DumbAwareToggleAction(app.label + (app.pid?.let { "  (pid $it)" } ?: "") + app.delivery?.let { "  $it" }.orEmpty()) {
                     override fun getActionUpdateThread() = ActionUpdateThread.EDT
                     override fun isSelected(e: AnActionEvent) = app.id == chosen
                     override fun setSelected(e: AnActionEvent, state: Boolean) {

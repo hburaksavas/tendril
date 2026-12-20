@@ -33,7 +33,27 @@ data class RecordedTest(
     val autoConfigureMockMvc: String = AUTO_CONFIGURE_MOCK_MVC,
     /** Jackson 3 (`tools.jackson`, Spring Boot 4) is the application's JSON library, not Jackson 2. */
     val jackson3: Boolean = false,
+    val extractFixture: Boolean = false,
 ) {
+    fun withOptions(assertBody: Boolean, fixture: Boolean, ignored: String): RecordedTest {
+        val keys = ignored.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        fun prune(node: com.google.gson.JsonElement) {
+            when {
+                node.isJsonArray -> node.asJsonArray.forEach(::prune)
+                node.isJsonObject -> {
+                    keys.forEach { node.asJsonObject.remove(it) }
+                    node.asJsonObject.entrySet().forEach { prune(it.value) }
+                }
+            }
+        }
+        val expected = when {
+            !assertBody -> null
+            !responseIsJson || keys.isEmpty() || responseBody == null -> responseBody
+            else -> com.google.gson.JsonParser.parseString(responseBody).also(::prune).toString()
+        }
+        return copy(responseBody = expected, extractFixture = fixture)
+    }
+
     companion object {
         const val AUTO_CONFIGURE_MOCK_MVC = "org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc"
         const val AUTO_CONFIGURE_MOCK_MVC_4 = "org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc"
@@ -119,11 +139,12 @@ object RecordedTestText {
             append("            .willReturn(\n                $values);\n")
         }
         if (t.stubs.isNotEmpty()) append("\n")
+        if (t.extractFixture && t.body != null) append("        String requestBody = ${javaBlock(t.body, 8)};\n")
         append("        mockMvc.perform(${requestCall(t, ::javaString)}")
         t.contextPath?.let { append("\n                .contextPath(${javaString(it)})") }
         t.headers.forEach { (k, v) -> append("\n                .header(${javaString(k)}, ${javaString(v)})") }
         t.contentType?.let { append("\n                .contentType(${javaString(it)})") }
-        t.body?.let { append("\n                .content(${javaBlock(it, 16)})") }
+        t.body?.let { append(if (t.extractFixture) "\n                .content(requestBody)" else "\n                .content(${javaBlock(it, 16)})") }
         append(")\n")
         append("            .andExpect(status().is(${t.status}))")
         when {
@@ -183,11 +204,12 @@ object RecordedTestText {
             append("            .willReturn(\n                $values,\n            )\n")
         }
         if (t.stubs.isNotEmpty()) append("\n")
+        if (t.extractFixture && t.body != null) append("        val requestBody = ${kotlinBlock(t.body, 8)}\n")
         append("        mockMvc.perform(\n            ${requestCall(t, ::kotlinString)}")
         t.contextPath?.let { append("\n                .contextPath(${kotlinString(it)})") }
         t.headers.forEach { (k, v) -> append("\n                .header(${kotlinString(k)}, ${kotlinString(v)})") }
         t.contentType?.let { append("\n                .contentType(${kotlinString(it)})") }
-        t.body?.let { append("\n                .content(${kotlinBlock(it, 16)})") }
+        t.body?.let { append(if (t.extractFixture) "\n                .content(requestBody)" else "\n                .content(${kotlinBlock(it, 16)})") }
         append(",\n        )\n")
         append("            .andExpect(status().`is`(${t.status}))")
         when {

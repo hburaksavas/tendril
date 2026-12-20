@@ -2,6 +2,16 @@
 
 All notable changes to Tendril. The section of the version being built becomes the "What's New" text of the plugin.
 
+## [0.21.0]
+### Recordings
+- Timeline shows SQL totals and links remote requests using existing W3C trace headers. The SQL tab flags repeated SELECT statements as possible N+1 queries.
+- Generate Test can omit response assertions, ignore JSON keys and extract a request fixture.
+- The application selector reports recorder queue occupancy and lost events. Versioned events remain compatible with legacy recorders.
+
+### Spring Beans and App Data
+- Select a bean to see its dependencies, consumers and cycles.
+- Redis ignores stale search and selection responses.
+
 ## [0.20.2]
 ### Performance
 - Typing a comment or blank space between members, or anything in a YAML, properties or HTML file, no longer makes the plugin rebuild its picture of the project's beans, endpoints, entities and configuration classes

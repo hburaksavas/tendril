@@ -94,6 +94,11 @@ class RecordedTestsTest : KotlinSpringTestCase() {
         assertTrue(t.stubs.single { it.method == "all" }.notes.single().contains("returned 503"))
         assertTrue(t.stubs.single { it.method == "audit" }.notes.single().contains("returns nothing"))
 
+        val custom = t.copy(body = "{}", responseBody = """{"id":1,"data":[{"id":2,"ok":true}]}""",
+            responseIsJson = true).withOptions(true, true, "id")
+        assertEquals("""{"data":[{"ok":true}]}""", custom.responseBody)
+        assertNull(custom.withOptions(false, false, "").responseBody)
+        assertParses(RecordedTestText.render(custom), if (t.kotlin) "kt" else "java")
         val text = RecordedTestText.render(t)
         assertParses(text, "java")
         assertTrue(text, text.contains("@MockBean\n    OrdersClient ordersClient;"))
@@ -145,6 +150,11 @@ class RecordedTestsTest : KotlinSpringTestCase() {
         assertTrue(t.kotlin)
         assertEquals("POST shop api orders 42 returns 201", t.testName)
         assertEquals(listOf("anyArg()", "ArgumentMatchers.anyInt()"), t.stubs.single { it.method == "get" }.matchers)
+        val custom = t.copy(body = "{}", responseBody = """{"id":1,"data":[{"id":2,"ok":true}]}""",
+            responseIsJson = true).withOptions(true, true, "id")
+        assertEquals("""{"data":[{"ok":true}]}""", custom.responseBody)
+        assertNull(custom.withOptions(false, false, "").responseBody)
+        assertParses(RecordedTestText.render(custom), if (t.kotlin) "kt" else "java")
         val text = RecordedTestText.render(t)
         assertParses(text, "kt")
         assertTrue(text, text.contains("lateinit var ordersClient: OrdersClient"))

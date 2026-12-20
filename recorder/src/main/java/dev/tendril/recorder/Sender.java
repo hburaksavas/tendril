@@ -30,6 +30,12 @@ final class Sender {
     private static final AtomicLong QUEUED_BYTES = new AtomicLong();
     /** Kept apart from the queue: asking the queue its size takes its lock, which the sender thread also takes. */
     private static final java.util.concurrent.atomic.AtomicInteger QUEUED_EVENTS = new java.util.concurrent.atomic.AtomicInteger();
+    private static final AtomicLong LOST = new AtomicLong();
+
+    static Json stats(Json json) {
+        return json.num("queued", QUEUE.size()).num("lost", LOST.get());
+    }
+
     private static volatile boolean started;
     /** Whether the IDE took the last event. Optimistic at start: the first failure closes the gate. */
     private static volatile boolean connected = true;
@@ -84,6 +90,7 @@ final class Sender {
         }
         if (QUEUED_BYTES.addAndGet(bytes) > MAX_BYTES || !QUEUE.offer(new Event(json, bytes))) {
             QUEUED_BYTES.addAndGet(-bytes);
+            LOST.incrementAndGet();
             return;
         }
         QUEUED_EVENTS.incrementAndGet();
@@ -109,6 +116,7 @@ final class Sender {
                 try {
                     json = event.json().get();
                 } catch (RuntimeException e) {
+                    LOST.incrementAndGet();
                     continue; // an event that cannot be written is dropped, never the application's problem
                 }
                 String port = Config.port();
@@ -130,6 +138,7 @@ final class Sender {
     private static void drop() {
         List<Event> dropped = new ArrayList<>();
         QUEUE.drainTo(dropped);
+        LOST.addAndGet(1L + dropped.size());
         long bytes = 0;
         for (Event e : dropped) {
             bytes += e.bytes();

@@ -7,6 +7,26 @@ class WaterfallTest : TestCase() {
 
     private fun recording(json: String) = Recording.fromJson(JsonParser.parseString(json).asJsonObject)!!
 
+    fun testDistributedTimeline() {
+        val fixture = javaClass.getResource("/recorder-v1.json")!!.readText()
+        val parent = recording(fixture)
+        assertNull(Recording.fromJson(JsonParser.parseString(fixture.replace("Version\":1", "Version\":2")).asJsonObject))
+        val headers = """"headers":[["traceparent","00-11111111111111111111111111111111-2222222222222222-01"]]"""
+        val outgoing = call(1020, 40, extra = ""","app":"orders",$headers""")
+        val child = recording("""{"kind":"http_in","app":"stock","time":1030,"durationMs":20,"url":"http://stock/items",$headers}""")
+        val bars = Waterfall.build(parent, listOf(outgoing), listOf(child), mapOf("stock" to "Inventory"))
+        assertEquals(3, bars.size)
+        assertTrue(bars.last().label.startsWith("Inventory"))
+        assertEquals(260L, Waterfall.selfTime(bars))
+        assertEquals(2, Waterfall.build(parent, listOf(outgoing), listOf(child, child)).size)
+    }
+
+    fun testScopeAndSql() {
+        assertEquals(1, Waterfall.build(root, listOf(call(1050, 10, extra = ""","app":"other" """))).size)
+        assertTrue(SqlSummary("SELECT * FROM customer WHERE id=?", 5, 200).possibleNPlusOne)
+        assertFalse(SqlSummary("update customer set active=?", 10, 200).possibleNPlusOne)
+    }
+
     private val root = recording(
         """{"kind":"http_in","time":1000,"durationMs":300,"flow":7,"method":"POST","url":"http://localhost/orders","handler":"OrderController.create","status":201}""",
     )

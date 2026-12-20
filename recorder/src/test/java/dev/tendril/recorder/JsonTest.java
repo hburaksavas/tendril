@@ -11,6 +11,15 @@ import static org.junit.jupiter.api.Assertions.*;
 class JsonTest {
 
     @Test
+    void sharedProtocolVersion() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var fixture = mapper.readTree(new java.io.File("../src/test/resources/recorder-v1.json"));
+        var event = mapper.readTree(Sender.stats(Json.object().source()).build());
+        assertEquals(fixture.get("protocolVersion"), event.get("protocolVersion"));
+        assertTrue(event.has("queued") && event.has("lost"));
+    }
+
+    @Test
     void quotesAndEscapes() {
         assertEquals("\"a\\\"b\\\\c\\nd\\te\"", Json.quote("a\"b\\c\nd\te"));
         assertEquals("\"\\u0001\"", Json.quote("\u0001"));

@@ -130,6 +130,10 @@ class RecorderServer : Disposable {
                 return
             }
             val json = JsonParser.parseString(String(exchange.requestBody.readAllBytes(), StandardCharsets.UTF_8)).asJsonObject
+            if (!Recording.supports(json)) {
+                exchange.sendResponseHeaders(400, -1)
+                return
+            }
             val projectKey = json.get("project")?.takeIf { it.isJsonPrimitive }?.asString
             val store = stores[projectKey] ?: stores.values.singleOrNull()
             if (store == null) {
@@ -144,7 +148,8 @@ class RecorderServer : Disposable {
                         val known = store.app(id) != null
                         // a recorder that knows mocks reports the version it holds ("" for none)
                         val recording = json.get("recording")?.takeIf { it.isJsonPrimitive }?.asBoolean
-                        val app = store.hello(id, text("name"), control, number("httpPort")?.toInt(), number("pid"), text("mocks"), recording)
+                        val app = store.hello(id, text("name"), control, number("httpPort")?.toInt(), number("pid"), text("mocks"), recording,
+                            number("lost")?.let { "Queue ${number("queued") ?: 0}/500 · Lost $it" })
                         if (!known) LOG.info("Recorder: ${app.label} connected (pid ${app.pid}, control port $control)")
                         dev.tendril.mocks.MockStore.getInstance(store.project).onHello(app)
                         RecordingSwitch.getInstance(store.project).onHello(app)
