@@ -2,6 +2,13 @@
 
 All notable changes to Tendril. The section of the version being built becomes the "What's New" text of the plugin.
 
+## [0.23.0]
+### Feign clients
+- Feign methods are compared with the endpoint they call, and what does not fit is marked in the code: a path or verb the service does not have, a missing context path, parameters or a body one side needs and the other does not send, request fields the service drops, response fields that never arrive, enum constants the client cannot read, and types that do not match.
+- The other side is read from the linked projects (open or saved) or, for a service that is not linked, from its OpenAPI document. A quick fix opens the called endpoint.
+- Check Contracts in the More menu of the outgoing calls, in a client's context menu and in Find Action lists every difference, and the services that could not be checked with the reason.
+- Find Service Calls also finds the application `orders` for a client named `DOMAIN.SUBDOMAIN.orders`, and by a host such as `orders.shop.svc.cluster.local`.
+
 ## [0.22.0]
 ### Feign clients
 - Generate Client URLs gives the clients of each service name one `url`, such as `${feign.client.cash-credit.url}`, and adds the key to the application's YAML or properties files. A name read from `${….name}` gets its `.url` beside it.

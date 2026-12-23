@@ -1,5 +1,8 @@
 package dev.tendril.calls
 
+import dev.tendril.contracts.Contract
+import dev.tendril.contracts.TypeTable
+
 /**
  * The service map of one project: the applications it holds, their endpoints and their Feign calls, and which Feign
  * calls each endpoint makes (through the services it calls). Built from PSI while the project is open
@@ -14,6 +17,8 @@ class ProjectSnapshot(
     val apps: List<AppInfo>,
     val endpoints: List<EndpointNode>,
     val feign: List<FeignNode>,
+    /** The types the endpoint contracts refer to; null in a snapshot saved before 0.23. */
+    val types: TypeTable? = null,
 ) {
     companion object {
         const val VERSION = 1
@@ -23,8 +28,11 @@ class ProjectSnapshot(
 /** Where something is in the sources: an absolute path with forward slashes and a 0-based line. */
 data class Location(val file: String, val line: Int)
 
-/** One Spring application (one module): `spring.application.name`, `server.port` and the context path. */
-data class AppInfo(val name: String, val port: String, val contextPath: String)
+/**
+ * One Spring application (one module): `spring.application.name`, `server.port` and the context path. [partial] is true
+ * when it has endpoints that are not listed (mapped on an interface, router functions, Spring Data REST), else null.
+ */
+data class AppInfo(val name: String, val port: String, val contextPath: String, val partial: Boolean? = null)
 
 /** A handler method; [path] is without the context path. [feignCalls] are indexes into [ProjectSnapshot.feign]. */
 data class EndpointNode(
@@ -34,6 +42,7 @@ data class EndpointNode(
     val handler: String,
     val location: Location?,
     val feignCalls: List<Int>,
+    val contract: Contract? = null,
 )
 
 /** A mapped method of a Feign client; [path] includes the client's `path`, [url] is the resolved base address. */
@@ -72,6 +81,18 @@ object CallMatching {
 
     /** `orders-service`, `ORDERS_SERVICE` and `ordersService` are the same service. */
     fun serviceKey(name: String): String = name.lowercase().filter { it.isLetterOrDigit() }
+
+    /** Whether the client name [service] means the application [app]. `DOMAIN.SUBDOMAIN.orders` is also `orders`. */
+    fun sameService(service: String, app: String): Boolean {
+        fun same(a: String, b: String) = serviceKey(a).let { it.isNotEmpty() && it == serviceKey(b) }
+        if (same(service, app)) return true
+        val dotted = '.' in service
+        return dotted != ('.' in app) && if (dotted) same(service.substringAfterLast('.'), app) else same(service, app.substringAfterLast('.'))
+    }
+
+    /** `orders-service` and `orders-service.shop.svc.cluster.local` are the host of `orders-service`. */
+    fun sameHost(host: String, app: String): Boolean =
+        serviceKey(app).let { it.isNotEmpty() && (it == serviceKey(host) || it == serviceKey(host.substringBefore('.'))) }
 
     fun segments(path: String): List<String> = path.split('/').filter { it.isNotEmpty() }
 
@@ -180,10 +201,9 @@ class ServiceGraph(val sources: List<ServiceSource>) {
         val services = candidates.filter { e ->
             val a = app(e.source, endpoint(e).app)
             when {
-                url?.host == null -> CallMatching.serviceKey(f.service) == CallMatching.serviceKey(a.name)
+                url?.host == null -> CallMatching.sameService(f.service, a.name)
                 CallMatching.isLocal(url.host) -> url.port == a.port
-                else -> CallMatching.serviceKey(url.host) == CallMatching.serviceKey(a.name) ||
-                    CallMatching.serviceKey(f.service) == CallMatching.serviceKey(a.name)
+                else -> CallMatching.sameHost(url.host, a.name) || CallMatching.sameService(f.service, a.name)
             }
         }
         if (services.isNotEmpty()) {

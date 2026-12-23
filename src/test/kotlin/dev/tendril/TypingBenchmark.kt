@@ -195,6 +195,49 @@ class TypingBenchmark : SpringTestCase() {
         File("build/feign-config-benchmark.txt").writeText(out.toString())
     }
 
+    /** 400 controllers with 1600 endpoints and 800 DTOs, and a client with 40 methods that calls them. */
+    fun `test checking Feign contracts`() {
+        if (System.getenv("TENDRIL_BENCH") != "1") return
+        repeat(400) { i ->
+            val fields = (1..15).joinToString(" ") { "private String f$it;" }
+            myFixture.addClass("package app.c$i; public class Req$i { $fields private Res$i nested; }")
+            myFixture.addClass("package app.c$i; public class Res$i { $fields private java.util.List<Req$i> items; }")
+            myFixture.addClass(
+                "package app.c$i; import org.springframework.web.bind.annotation.*; @RestController @RequestMapping(\"/c$i\") public class Controller$i { " +
+                    (1..4).joinToString(" ") { "@PostMapping(\"/m$it\") public Res$i m$it(@RequestBody Req$i r) { return null; }" } + " }",
+            )
+        }
+        val client = myFixture.addClass(
+            "package app.f; import org.springframework.web.bind.annotation.*; @org.springframework.cloud.openfeign.FeignClient(name = \"orders\") public interface Client { " +
+                (0 until 40).joinToString(" ") { "@PostMapping(\"/c$it/m1\") app.c$it.Res$it m$it(@RequestBody app.c$it.Req$it r);" } + " }",
+        )
+        val config = myFixture.addFileToProject("application.yml", "spring:\n  application:\n    name: orders\napp:\n  a: 1\n")
+        val check = {
+            val own = dev.tendril.calls.ServiceSnapshots.surface(project, dev.tendril.calls.ServiceSource.State.CURRENT)
+            val found = dev.tendril.contracts.FeignContracts.check(
+                project, client, listOf(dev.tendril.contracts.ServiceSurface("", own.state, null, emptyList(), emptyList(), emptyMap()) { null }, own),
+            )
+            check(found.size == 40 && found.all { it.second.target != null && it.second.findings.isEmpty() })
+        }
+        fun timed(label: String, work: () -> Unit) {
+            val start = System.nanoTime()
+            work()
+            out.append(String.format("%-44s %.0f ms%n", label, (System.nanoTime() - start) / 1e6))
+        }
+        timed("contracts of one client, first time", check)
+        timed("contracts of one client, nothing changed", check)
+        repeat(3) { n ->
+            WriteCommandAction.runWriteCommandAction(project) {
+                val doc = PsiDocumentManager.getInstance(project).getDocument(config)!!
+                doc.insertString(doc.textLength, "  x$n: 1\n")
+                PsiDocumentManager.getInstance(project).commitAllDocuments()
+            }
+            timed("contracts of one client, after a YAML edit", check)
+        }
+        timed("service map with every contract, first time") { dev.tendril.calls.ServiceSnapshots.build(project) }
+        File("build/contracts-benchmark.txt").writeText(out.toString())
+    }
+
     fun `test typing is not blocked`() {
         if (System.getenv("TENDRIL_BENCH") != "1") return
         val n = 1500

@@ -30,6 +30,18 @@ Clients that only have a `name` can get a `url` that is read from the configurat
 
 Clients of one name that have different urls today are reported as a conflict and left alone. A client with a `url` calls that address directly, without service discovery or load balancing. An `application.yml` in the test resources replaces the main one in tests, so it needs the key too.
 
+## Check Feign contracts
+
+Tendril compares each Feign method with the endpoint it calls and marks what will fail or lose data at runtime.
+
+1. Link the called projects under **Settings → Tools → Tendril** and open each of them once with this version. A project that is closed later is read as it was last saved. Applications in other modules of the same project need no link.
+2. Open a Feign client. Differences are marked on the method, the parameter or the return type; Alt+Enter opens the called endpoint.
+3. **Endpoints → Outgoing → More → Check Contracts** checks all clients at once. For services that are not linked it reads `/v3/api-docs` from the address of the client.
+
+Reported: unknown paths and verbs, missing or unread query parameters, required headers, a missing or unread body, request fields the service does not know, required fields that are not sent, response fields that never arrive, enum constants the client lacks, and mismatched types. Response fields the client simply leaves out are not reported.
+
+The JSON shape comes from the code, so types with custom serializers, `@JsonTypeInfo`, `@JsonValue` and the like are not compared, and neither are responses when the project has a `ResponseBodyAdvice` or a Feign `Decoder` of its own. Settings made on an `ObjectMapper` bean in code are not seen. When an application maps endpoints on interfaces or with router functions, its missing paths are not reported.
+
 ## Investigate a request
 
 1. Start the application with the Tendril recorder. For a custom launch, choose **Recordings → Copy Agent Argument**, add the copied argument to the JVM options and restart the application.

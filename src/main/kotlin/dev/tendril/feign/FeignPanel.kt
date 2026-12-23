@@ -135,6 +135,13 @@ internal class FeignPanel(
         ) {
             override fun actionPerformed(e: AnActionEvent) = GenerateClientUrls.start(project) { refresh() }
         })
+        more.add(object : AnAction(
+            "Check Contracts",
+            "Compare every method with the endpoint it calls: path, parameters and JSON fields",
+            null,
+        ) {
+            override fun actionPerformed(e: AnActionEvent) = dev.tendril.contracts.CheckFeignContracts.start(project)
+        })
         val top = JPanel(BorderLayout()).apply {
             border = dev.tendril.ui.Chrome.topRow()
             add(left, BorderLayout.WEST)
@@ -291,6 +298,9 @@ internal class FeignPanel(
                     add(Separator.create())
                     add(action("Generate URL for '${s.info.name}'…") {
                         GenerateClientUrls.start(project, s.info.def.cls) { refresh() }
+                    })
+                    add(action("Check Contract of '${s.info.name}'") {
+                        dev.tendril.contracts.CheckFeignContracts.start(project, s.info.def)
                     })
                     add(action("Set Address for '${s.info.name}'…") { setAddress(s.info) })
                     if (TendrilSettings.getInstance(project).state.serviceUrls.containsKey(s.info.name)) {

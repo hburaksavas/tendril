@@ -1,22 +1,32 @@
 package dev.tendril.calls
 
+import com.intellij.lang.properties.PropertiesLanguage
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.util.text.StringUtil
+import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiMethod
 import com.intellij.psi.PsiModifier
 import com.intellij.psi.PsiNameIdentifierOwner
+import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.psi.search.searches.AnnotatedElementsSearch
 import com.intellij.psi.search.searches.OverridingMethodsSearch
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
+import com.intellij.psi.util.InheritanceUtil
 import com.intellij.psi.util.PsiModificationTracker
 import dev.tendril.CodeStructureTracker
+import dev.tendril.contracts.Contract
+import dev.tendril.contracts.ContractReader
+import dev.tendril.contracts.ServiceSurface
+import dev.tendril.contracts.TypeShape
+import dev.tendril.contracts.TypeTable
 import dev.tendril.endpoints.EndpointScanner
 import dev.tendril.feign.FeignResolver
 import dev.tendril.feign.FeignScanner
@@ -25,6 +35,8 @@ import org.jetbrains.uast.UCallableReferenceExpression
 import org.jetbrains.uast.UMethod
 import org.jetbrains.uast.toUElementOfType
 import org.jetbrains.uast.visitor.AbstractUastVisitor
+import org.jetbrains.yaml.YAMLLanguage
+import java.util.concurrent.ConcurrentHashMap
 
 /** Builds the [ProjectSnapshot] of an open project from its PSI. */
 object ServiceSnapshots {
@@ -46,21 +58,7 @@ object ServiceSnapshots {
         }
 
     fun build(project: Project): ProjectSnapshot {
-        val apps = mutableListOf<AppInfo>()
-        val appByModule = HashMap<String, Int>()
-        fun appOf(element: PsiElement?): Int {
-            val module = element?.let { ModuleUtilCore.findModuleForPsiElement(it) }
-            val key = module?.name ?: ""
-            return appByModule.getOrPut(key) {
-                fun value(k: String) = FeignResolver.appValue(project, k, element)?.trim()?.takeIf { it.isNotEmpty() }
-                apps += AppInfo(
-                    name = value("spring.application.name") ?: module?.name ?: project.name,
-                    port = value("server.port")?.takeIf { it.all(Char::isDigit) } ?: "8080",
-                    contextPath = value("server.servlet.context-path") ?: value("spring.webflux.base-path") ?: "",
-                )
-                apps.size - 1
-            }
-        }
+        val apps = Apps(project)
 
         val feign = mutableListOf<FeignNode>()
         val feignByKey = HashMap<String, MutableList<Int>>()
@@ -69,7 +67,7 @@ object ServiceSnapshots {
             ProgressManager.checkCanceled()
             val cls = def.cls.element ?: continue
             val info = FeignResolver.resolve(project, def, profile)
-            val app = appOf(cls)
+            val app = apps.of(cls)
             for (call in def.calls) {
                 val method = call.method.element ?: continue
                 feignByKey.getOrPut(keyOf(method)) { mutableListOf() } += feign.size
@@ -82,18 +80,116 @@ object ServiceSnapshots {
 
         // without Feign clients there is nothing to find in the method bodies: skip reading them
         val reach = Reach(project, feignByKey).takeIf { feignByKey.isNotEmpty() }
-        val endpoints = EndpointScanner.cached(project).mapNotNull { e ->
+        val contracts = contracts(project)
+        val endpoints = EndpointScanner.cached(project).mapIndexedNotNull { i, e ->
             ProgressManager.checkCanceled()
-            val method = e.method.element ?: return@mapNotNull null
+            val method = e.method.element ?: return@mapIndexedNotNull null
             EndpointNode(
-                appOf(method), e.httpMethod, e.path, "${e.className}.${e.methodName}", locationOf(project, method),
-                reach?.of(method)?.sorted().orEmpty(),
+                apps.of(method), e.httpMethod, e.path, "${e.className}.${e.methodName}", locationOf(project, method),
+                reach?.of(method)?.sorted().orEmpty(), contracts.byEndpoint.getOrNull(i),
             )
         }
         return ProjectSnapshot(
             ProjectSnapshot.VERSION, ServiceMapStore.normalise(project.basePath.orEmpty()), project.name,
-            System.currentTimeMillis(), apps, endpoints, feign,
+            System.currentTimeMillis(), apps.list, endpoints, feign, contracts.types,
         )
+    }
+
+    /** The applications of a project, one per module, numbered as they are met. */
+    private class Apps(private val project: Project) {
+        val list = mutableListOf<AppInfo>()
+        val byModule = HashMap<String, Int>()
+        private val partial = partialModules(project)
+
+        fun of(element: PsiElement?): Int {
+            val module = element?.let { ModuleUtilCore.findModuleForPsiElement(it) }
+            return byModule.getOrPut(module?.name ?: "") {
+                fun value(k: String) = FeignResolver.appValue(project, k, element)?.trim()?.takeIf { it.isNotEmpty() }
+                list += AppInfo(
+                    name = value("spring.application.name") ?: module?.name ?: project.name,
+                    port = value("server.port")?.takeIf { it.all(Char::isDigit) } ?: "8080",
+                    contextPath = value("server.servlet.context-path") ?: value("spring.webflux.base-path") ?: "",
+                    partial = true.takeIf { partial == null || module?.name in partial },
+                )
+                list.size - 1
+            }
+        }
+    }
+
+    /**
+     * The modules with endpoints that [EndpointScanner] does not list: a controller whose mappings stand on an interface
+     * or a base class (or on one that does not resolve, such as generated code), and router functions. Null: any
+     * module may have them (Spring Data REST).
+     */
+    private fun partialModules(project: Project): Set<String>? =
+        CachedValuesManager.getManager(project).getCachedValue(project) {
+            val facade = JavaPsiFacade.getInstance(project)
+            val everywhere = GlobalSearchScope.allScope(project)
+            val dataRest = facade.findClass("org.springframework.data.rest.core.annotation.RepositoryRestResource", everywhere) != null
+            val found = if (dataRest) null else {
+                val controllers = EndpointScanner.controllers(project).filter { cls ->
+                    InheritanceUtil.getSuperClasses(cls).any { s -> s.methods.any { EndpointScanner.mappingsOf(it).isNotEmpty() } } ||
+                        (cls.extendsListTypes + cls.implementsListTypes).any { it.resolve() == null }
+                }
+                val routers = facade.findClass("org.springframework.context.annotation.Bean", everywhere)
+                    ?.let { AnnotatedElementsSearch.searchPsiMethods(it, GlobalSearchScope.projectScope(project)).findAll() }.orEmpty()
+                    .filter { "RouterFunction" in it.returnType?.canonicalText.orEmpty() }
+                (controllers + routers).mapNotNull { ModuleUtilCore.findModuleForPsiElement(it)?.name }.toSet()
+            }
+            CachedValueProvider.Result.create(found, CodeStructureTracker.getInstance(project))
+        }
+
+    /** The contracts of [EndpointScanner.cached], in its order. */
+    private class Contracts(val byEndpoint: List<Contract?>, val types: TypeTable)
+
+    private fun contracts(project: Project): Contracts =
+        CachedValuesManager.getManager(project).getCachedValue(project) {
+            // one reader per module: classes of one name may differ between them, and so may the naming strategy
+            val readers = HashMap<String, ContractReader>()
+            val all = EndpointScanner.cached(project).map { e ->
+                ProgressManager.checkCanceled()
+                e.method.element?.let { m ->
+                    val module = ModuleUtilCore.findModuleForPsiElement(m)?.name.orEmpty()
+                    readers.getOrPut(module) { ContractReader(project, "$module|") }.endpoint(m)
+                }
+            }
+            val types = HashMap<String, TypeShape>()
+            readers.values.forEach { types += it.types }
+            CachedValueProvider.Result.create(Contracts(all, types), *structure(project))
+        }
+
+    /** Changes with the declarations in the code and with the config files, not with method bodies. */
+    private fun structure(project: Project): Array<Any> = PsiModificationTracker.getInstance(project).let {
+        arrayOf(CodeStructureTracker.getInstance(project), it.forLanguage(YAMLLanguage.INSTANCE), it.forLanguage(PropertiesLanguage.INSTANCE))
+    }
+
+    /**
+     * The endpoints of an open project without the Feign calls they make, which takes reading every method body. A
+     * contract is read when it is first asked for. Cheap enough for an inspection. Needs a read action.
+     */
+    fun surface(project: Project, state: ServiceSource.State): ServiceSurface {
+        val nodes = CachedValuesManager.getManager(project).getCachedValue(project) {
+            val apps = Apps(project)
+            val scanned = EndpointScanner.cached(project).mapNotNull { e ->
+                ProgressManager.checkCanceled()
+                val method = e.method.element ?: return@mapNotNull null
+                EndpointNode(apps.of(method), e.httpMethod, e.path, "${e.className}.${e.methodName}", locationOf(project, method), emptyList()) to e.method
+            }
+            CachedValueProvider.Result.create(Nodes(apps.list, apps.byModule, scanned.map { it.first }, scanned.map { it.second }), *structure(project))
+        }
+        return ServiceSurface(project.basePath.orEmpty(), state, null, nodes.apps, nodes.endpoints, nodes.appByModule) { i ->
+            nodes.contracts.getOrPut(i) {
+                val method = nodes.methods[i].element ?: return@ServiceSurface null
+                val reader = ContractReader(project)
+                reader.endpoint(method) to reader.types
+            }
+        }
+    }
+
+    private class Nodes(
+        val apps: List<AppInfo>, val appByModule: Map<String, Int>, val endpoints: List<EndpointNode>, val methods: List<SmartPsiElementPointer<PsiMethod>>,
+    ) {
+        val contracts = ConcurrentHashMap<Int, Pair<Contract, TypeTable>>()
     }
 
     /** The same method seen through Java PSI or a Kotlin light class. */

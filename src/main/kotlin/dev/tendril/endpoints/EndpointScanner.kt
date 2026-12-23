@@ -41,16 +41,10 @@ object EndpointScanner {
 
     /** Must be called inside a read action. */
     fun scan(project: Project): List<Endpoint> {
-        val facade = JavaPsiFacade.getInstance(project)
-        val scope = GlobalSearchScope.projectScope(project)
         val pointers = SmartPointerManager.getInstance(project)
         val out = mutableListOf<Endpoint>()
 
-        val classes = CONTROLLERS.mapNotNull { facade.findClass(it, GlobalSearchScope.allScope(project)) }
-            .flatMap { AnnotatedElementsSearch.searchPsiClasses(it, scope).findAll() }
-            .distinct()
-
-        for (cls in classes) {
+        for (cls in controllers(project)) {
             val basePaths = cls.getAnnotation(REQUEST_MAPPING)?.let { paths(it) }.orEmpty().ifEmpty { listOf("") }
             for (m in cls.methods) {
                 for ((verbs, subPaths) in mappingsOf(m)) {
@@ -64,6 +58,14 @@ object EndpointScanner {
             }
         }
         return out.sortedWith(compareBy({ it.path }, { it.httpMethod }))
+    }
+
+    internal fun controllers(project: Project): List<PsiClass> {
+        val facade = JavaPsiFacade.getInstance(project)
+        val scope = GlobalSearchScope.projectScope(project)
+        return CONTROLLERS.mapNotNull { facade.findClass(it, GlobalSearchScope.allScope(project)) }
+            .flatMap { AnnotatedElementsSearch.searchPsiClasses(it, scope).findAll() }
+            .distinct()
     }
 
     internal fun mappingsOf(m: PsiMethod): List<Pair<List<String>, List<String>>> {

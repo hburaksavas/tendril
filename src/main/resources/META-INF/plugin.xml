@@ -225,6 +225,10 @@
                          shortName="TendrilQueryParameters" displayName="@Query parameter that is not bound or not used"
                          implementationClass="dev.tendril.jpa.QueryParameterInspection"/>
 
+        <localInspection language="UAST" groupName="Tendril" enabledByDefault="true" level="WARNING"
+                         shortName="TendrilFeignContract" displayName="Feign method that does not fit the endpoint it calls"
+                         implementationClass="dev.tendril.contracts.FeignContractInspection"/>
+
         <!-- service calls across linked projects: React fetch -> BFF endpoint -> Feign -> backend endpoint -->
         <postStartupActivity implementation="dev.tendril.calls.ServiceMapStartup"/>
 
@@ -253,6 +257,8 @@
         </action>
         <action id="Tendril.GenerateClientUrls" class="dev.tendril.feign.GenerateClientUrlsAction"
                 text="Generate Client URLs…" description="Give the Feign clients of each service name one url, kept under one key in the configuration files"/>
+        <action id="Tendril.CheckFeignContracts" class="dev.tendril.contracts.CheckFeignContractsAction"
+                text="Check Feign Contracts" description="Compare every Feign method with the endpoint it calls, in the linked projects or in the OpenAPI document of the service"/>
         <action id="Tendril.MockResponse" class="dev.tendril.mocks.MockResponseAction"
                 text="Mock Response" description="Answer this Feign method or endpoint with a mocked response while the application runs with the recorder">
             <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Tendril.FindServiceCalls"/>

@@ -185,7 +185,7 @@ object ServiceCallsPopup {
         return parts.joinToString(" · ")
     }
 
-    private fun age(at: Long): String {
+    internal fun age(at: Long): String {
         val minutes = (System.currentTimeMillis() - at) / 60_000
         return when {
             minutes < 1 -> "just now"
@@ -195,7 +195,10 @@ object ServiceCallsPopup {
         }
     }
 
-    private fun popup(project: Project, title: String, root: ChainNode, point: RelativePoint) {
+    internal fun popup(
+        project: Project, title: String, root: ChainNode, point: RelativePoint?,
+        hint: String = "Double-click or Enter opens the code; link projects under Settings | Tools | Tendril",
+    ) {
         fun node(c: ChainNode): DefaultMutableTreeNode = DefaultMutableTreeNode(c).apply { c.children.forEach { add(node(it)) } }
         val tree = Tree(DefaultTreeModel(node(root))).apply {
             isRootVisible = false
@@ -223,9 +226,9 @@ object ServiceCallsPopup {
         }
         JBPopupFactory.getInstance().createComponentPopupBuilder(scroll, tree)
             .setTitle(title)
-            .setAdText("Double-click or Enter opens the code; link projects under Settings | Tools | Tendril")
+            .setAdText(hint)
             .setResizable(true).setMovable(true).setRequestFocus(true)
-            .createPopup().show(point)
+            .createPopup().let { if (point != null) it.show(point) else it.showCenteredInCurrentWindow(project) }
     }
 
     /** Opens [location] in the window of the project it belongs to when that is open, else in this one. */

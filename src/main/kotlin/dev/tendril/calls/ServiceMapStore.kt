@@ -21,6 +21,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Snapshots on disk, one per project, under `~/.tendril/service-map/`: what another IDE window reads about this
@@ -29,6 +30,9 @@ import java.security.MessageDigest
 object ServiceMapStore {
     private val gson = GsonBuilder().create()
     private val log = logger<ServiceMapStore>()
+
+    /** The last snapshot read from each file, with the time the file was written: an inspection asks for it often. */
+    private val parsed = ConcurrentHashMap<Path, Pair<Long, ProjectSnapshot>>()
 
     var directory: Path = Path.of(System.getProperty("user.home"), ".tendril", "service-map")
 
@@ -56,9 +60,12 @@ object ServiceMapStore {
     /** The saved snapshot of the project at [projectPath], or null when there is none or it is from another version. */
     fun read(projectPath: String): ProjectSnapshot? {
         val file = fileOf(projectPath)
-        if (!Files.isRegularFile(file)) return null
-        return runCatching { gson.fromJson(Files.readString(file), ProjectSnapshot::class.java) }.getOrNull()
+        val saved = runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrNull() ?: return null
+        parsed[file]?.takeIf { it.first == saved }?.let { return it.second }
+        val snapshot = runCatching { gson.fromJson(Files.readString(file), ProjectSnapshot::class.java) }.getOrNull()
             ?.takeIf { it.version == ProjectSnapshot.VERSION && it.apps != null && it.endpoints != null && it.feign != null }
+        if (snapshot != null) parsed[file] = saved to snapshot
+        return snapshot
     }
 }
 

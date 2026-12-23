@@ -7,6 +7,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.vfs.VfsUtilCore
@@ -30,6 +31,7 @@ import org.jetbrains.yaml.psi.YAMLValue
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Where an OpenAPI document comes from: the application's own `/v3/api-docs`, the service a Feign client calls,
@@ -141,6 +143,24 @@ object OpenApiSources {
         }
         return LoadedDoc(source, null, reason)
     }
+
+    /** The document last fetched from [url], without asking the network; null when there is none. */
+    internal fun fetchedBefore(project: Project, url: String): OpenApiDoc? {
+        val file = cacheFile(url)
+        val at = runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrNull() ?: return null
+        parsed[url]?.takeIf { it.first == at }?.let { return it.second }
+        val doc = try {
+            parseText(project, Files.readString(file))
+        } catch (e: ProcessCanceledException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        parsed[url] = at to doc
+        return doc
+    }
+
+    private val parsed = ConcurrentHashMap<String, Pair<Long, OpenApiDoc?>>()
 
     /** Why [url] gave no document; network failures are worded as in the `.http` panel. */
     internal fun describe(e: Throwable, url: String): String = when {
