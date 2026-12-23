@@ -1,0 +1,2 @@
+@FeignClient(name = "cash-credit"<spot>, url = "${feign.client.cash-credit.url}"</spot>)
+public interface CashCreditClient {}

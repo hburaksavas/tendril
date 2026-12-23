@@ -5,20 +5,34 @@ import com.intellij.codeInspection.LocalQuickFix
 import com.intellij.codeInspection.ProblemDescriptor
 import com.intellij.codeInspection.ProblemHighlightType
 import com.intellij.codeInspection.ProblemsHolder
+import com.intellij.lang.properties.PropertiesLanguage
 import com.intellij.lang.properties.psi.Property
 import com.intellij.openapi.module.ModuleUtilCore
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.ProjectRootModificationTracker
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiElementVisitor
+import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiVariable
+import com.intellij.psi.PsiWhiteSpace
+import com.intellij.psi.impl.cache.CacheManager
 import com.intellij.psi.search.GlobalSearchScope
-import com.intellij.psi.search.PsiSearchHelper
 import com.intellij.psi.search.UsageSearchContext
+import com.intellij.psi.util.CachedValueProvider
+import com.intellij.psi.util.CachedValuesManager
 import com.intellij.psi.util.InheritanceUtil
+import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.util.PsiUtil
+import org.jetbrains.yaml.YAMLLanguage
 import org.jetbrains.yaml.psi.YAMLKeyValue
 import org.jetbrains.yaml.psi.YAMLMapping
+import java.util.concurrent.ConcurrentHashMap
 
 /** Whether anything in the project reads a configuration key. */
 object ConfigUsages {
@@ -52,27 +66,59 @@ object ConfigUsages {
         return InheritanceUtil.isInheritor(cls, "java.util.Map") || InheritanceUtil.isInheritor(cls, "java.util.Collection")
     }
 
+    private val CONFIG_EXTENSIONS = setOf("yml", "yaml", "properties")
+
+    /**
+     * Asked for every key of a config file each time the file changes. What code and XML say is remembered until they
+     * change; config files are read again, but each only once per change of its own.
+     */
     private fun isInText(project: Project, key: String): Boolean {
-        val word = key.split(WORD_SEPARATORS).maxByOrNull { it.length }?.takeIf { it.length >= 2 } ?: return false
+        val words = key.split(WORD_SEPARATORS).filter { it.length >= 2 }.toSet()
+        if (words.isEmpty()) return false
         val norm = MetadataIndex.normalize(key)
-        var found = false
-        PsiSearchHelper.getInstance(project).processElementsWithWord(
-            { element, _ ->
-                if (readsKey(element, norm)) found = true
-                !found
-            },
-            GlobalSearchScope.projectScope(project), word, UsageSearchContext.ANY, false,
-        )
-        return found
+        val inCode = CachedValuesManager.getManager(project).getCachedValue(project) {
+            CachedValueProvider.Result.create(
+                ConcurrentHashMap<String, Boolean>(),
+                PsiModificationTracker.getInstance(project).forLanguages { it != YAMLLanguage.INSTANCE && it != PropertiesLanguage.INSTANCE },
+                ProjectRootModificationTracker.getInstance(project),
+                DumbService.getInstance(project).modificationTracker,
+                VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS,
+            )
+        }
+        return inCode.getOrPut(key) { anyFile(project, words, READER_EXTENSIONS - CONFIG_EXTENSIONS) { codeReads(it, norm) } } ||
+            anyFile(project, words, CONFIG_EXTENSIONS) { norm in configValues(it) }
     }
 
-    private fun readsKey(element: PsiElement, norm: String): Boolean {
-        val file = element.containingFile ?: return false
-        if (file.virtualFile?.extension?.lowercase() !in READER_EXTENSIONS) return false
-        if (element.firstChild != null) return false // the search also walks up the tree: the token itself is enough
-        if (!MetadataIndex.normalize(element.text).contains(norm)) return false
-        return !isConfigKeyPart(element)
+    /** True when [test] holds for a file with one of [extensions] that has all [words] in it. */
+    private fun anyFile(project: Project, words: Set<String>, extensions: Set<String>, test: (PsiFile) -> Boolean): Boolean {
+        val candidates = mutableListOf<VirtualFile>()
+        CacheManager.getInstance(project).processVirtualFilesWithAllWords(
+            words, UsageSearchContext.ANY, GlobalSearchScope.projectScope(project), false,
+        ) { file ->
+            if (file.extension?.lowercase() in extensions) candidates += file
+            true
+        }
+        val psiManager = PsiManager.getInstance(project)
+        return candidates.any { file ->
+            ProgressManager.checkCanceled()
+            psiManager.findFile(file)?.let(test) == true
+        }
     }
+
+    private fun codeReads(file: PsiFile, norm: String): Boolean = leaves(file).any { leaf ->
+        leaf.textLength >= norm.length && MetadataIndex.normalize(leaf.text).contains(norm)
+    }
+
+    /** Everything in a config file but its keys, normalized, one token per line. */
+    private fun configValues(file: PsiFile): String = CachedValuesManager.getCachedValue(file) {
+        val text = leaves(file).filterNot { isConfigKeyPart(it) }.joinToString("\n") { MetadataIndex.normalize(it.text) }
+        CachedValueProvider.Result.create(text, file)
+    }
+
+    private fun leaves(file: PsiFile): Sequence<PsiElement> =
+        generateSequence(PsiTreeUtil.firstChild(file)) { PsiTreeUtil.nextLeaf(it) }
+            .onEach { ProgressManager.checkCanceled() }
+            .filter { it !is PsiWhiteSpace }
 
     /** The key of a config entry (the place that defines the key, not one that reads it). */
     private fun isConfigKeyPart(element: PsiElement): Boolean {

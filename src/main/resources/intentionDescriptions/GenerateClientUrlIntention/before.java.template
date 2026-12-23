@@ -1,0 +1,2 @@
+@FeignClient(name = "cash-credit"<spot></spot>)
+public interface CashCreditClient {}

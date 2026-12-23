@@ -54,6 +54,16 @@ object FeignScanner {
     /** True when [cls] carries `@FeignClient`. Cheap; needs a read action. */
     fun isClient(cls: PsiClass): Boolean = ANNOTATIONS.any { cls.hasAnnotation(it) }
 
+    /** The `@FeignClient` annotation of [cls]. Needs a read action. */
+    internal fun annotationOf(cls: PsiClass): PsiAnnotation? = ANNOTATIONS.firstNotNullOfOrNull { cls.getAnnotation(it) }
+
+    /** The service name as written (`name`, `value` or `serviceId`), or "": a `contextId` only names the bean. */
+    internal fun serviceNameOf(cls: PsiClass): String {
+        val ann = annotationOf(cls) ?: return ""
+        return listOf("name", "value", "serviceId")
+            .firstNotNullOfOrNull { EndpointScanner.attrValues(ann, it).firstOrNull()?.takeIf { s -> s.isNotBlank() } }.orEmpty()
+    }
+
     /** The client definition of [cls], or null when it is not a Feign client. Needs a read action. */
     fun defOf(cls: PsiClass): FeignClientDef? {
         val ann = ANNOTATIONS.firstNotNullOfOrNull { cls.getAnnotation(it) } ?: return null

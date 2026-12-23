@@ -1,16 +1,33 @@
 package dev.tendril.feign
 
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.lang.properties.PropertiesLanguage
 import com.intellij.lang.properties.psi.Property
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.ProjectRootModificationTracker
+import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.PsiElement
+import com.intellij.psi.util.CachedValueProvider
+import com.intellij.psi.util.CachedValuesManager
+import com.intellij.psi.util.PsiModificationTracker
 import dev.tendril.config.ConfigNavigation
 import dev.tendril.config.ConfigProfiles
 import dev.tendril.config.TendrilSettings
+import org.jetbrains.yaml.YAMLLanguage
 import org.jetbrains.yaml.psi.YAMLKeyValue
 
-/** Where a Feign client's base address came from. [url] is null when nothing resolves. */
-class FeignResolution(val url: String?, val source: String, val unresolved: List<String> = emptyList())
+/**
+ * Where a Feign client's base address came from. [url] is null when nothing resolves. [raw] is the config value it was
+ * read from, with its placeholders; [certain] is false for a guess and for what only this IDE knows.
+ */
+class FeignResolution(
+    val url: String?,
+    val source: String,
+    val unresolved: List<String> = emptyList(),
+    val raw: String? = null,
+    val certain: Boolean = true,
+)
 
 /** A client definition with everything resolved for one profile. */
 class FeignClientInfo(
@@ -87,6 +104,10 @@ object FeignResolver {
         return resolveWith(def, Lookup(project, from, ConfigProfiles.effectiveProfiles(project, selected, from))).resolution.url
     }
 
+    /** [def] resolved with exactly [profiles] in effect: `spring.profiles.active` and other profiles are not looked at. */
+    internal fun resolveIn(project: Project, def: FeignClientDef, profiles: List<String>): FeignClientInfo =
+        resolveWith(def, Lookup(project, def.cls.element, profiles))
+
     /**
      * The profiles worth choosing: those under which at least one client resolves to another address than under the
      * default config, or for which [extra] says so (the application's own address). Sorted by name. Needs a read action.
@@ -112,11 +133,34 @@ object FeignResolver {
     private class Lookup(val project: Project, from: PsiElement?, val profiles: List<String>) {
         private val scope = ConfigNavigation.scopeOf(from)
         fun elements(key: String): List<PsiElement> = scope(ConfigNavigation.allConfigElements(project, key))
-        fun entries(): List<Pair<String, List<PsiElement>>> =
-            ConfigNavigation.allEntries(project).map { (key, elements) -> key to scope(elements) }
+        /** The entries that may hold an address and whose key, without dots, contains [needle]; shortest key first. */
+        fun addressEntries(needle: String): List<List<PsiElement>> =
+            addressEntries(project).filter { it.flatKey.contains(needle) }.map { scope(it.elements) }
         fun value(key: String): String? = value(elements(key))
         fun value(elements: List<PsiElement>): String? = valueFor(elements, profiles, fallback = false)
     }
+
+    private class AddressEntry(val flatKey: String, val elements: List<PsiElement>)
+
+    /**
+     * The config entries with a value that is, or through a placeholder may become, an http(s) URL. Few of all entries
+     * are, and every client without a known address goes through them, so they are picked out once per config change.
+     */
+    private fun addressEntries(project: Project): List<AddressEntry> =
+        CachedValuesManager.getManager(project).getCachedValue(project) {
+            val tracker = PsiModificationTracker.getInstance(project)
+            val entries = ConfigNavigation.allEntries(project).entries.filter { (_, elements) ->
+                ProgressManager.checkCanceled()
+                elements.any { e -> valueOf(e)?.let { it.startsWith("http://") || it.startsWith("https://") || "\${" in it } == true }
+            }.sortedBy { it.key.length }.map { AddressEntry(it.key.replace(".", ""), it.value) }
+            CachedValueProvider.Result.create(
+                entries,
+                tracker.forLanguage(YAMLLanguage.INSTANCE),
+                tracker.forLanguage(PropertiesLanguage.INSTANCE),
+                ProjectRootModificationTracker.getInstance(project),
+                VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS, // files of a config tree
+            )
+        }
 
     private fun resolveWith(def: FeignClientDef, lookup: Lookup): FeignClientInfo {
         val (name, _) = substituteIn(def.name, lookup)
@@ -140,7 +184,7 @@ object FeignResolver {
         val project = lookup.project
 
         TendrilSettings.getInstance(project).state.serviceUrls[name]?.takeIf { it.isNotBlank() }?.let {
-            return FeignResolution(withScheme(it), "Tendril address table for '$name'")
+            return FeignResolution(withScheme(it), "Tendril address table for '$name'", certain = false)
         }
 
         for (template in nameKeys(project)) {
@@ -148,7 +192,7 @@ object FeignResolver {
             val raw = lookup.value(key) ?: continue
             val (resolved, unresolved) = substituteIn(raw, lookup)
             val first = resolved.split(',').first().trim()
-            if (unresolved.isEmpty() && first.isNotEmpty()) return FeignResolution(withScheme(first), "config key $key")
+            if (unresolved.isEmpty() && first.isNotEmpty()) return FeignResolution(withScheme(first), "config key $key", raw = raw)
         }
 
         // SimpleDiscoveryClient's host/port/secure form (instead of a single uri)
@@ -167,14 +211,11 @@ object FeignResolver {
         // Last resort: any key that mentions the service and holds an http(s) address.
         val needle = name.lowercase().filter { it.isLetterOrDigit() }
         if (needle.length >= 3) {
-            val candidates = lookup.entries()
-                .filter { it.first.replace(".", "").contains(needle) && it.second.isNotEmpty() }
-                .sortedBy { it.first.length }
-            for ((_, elements) in candidates) {
+            for (elements in lookup.addressEntries(needle)) {
                 val raw = lookup.value(elements) ?: continue
                 val (resolved, unresolved) = substituteIn(raw, lookup)
                 if (unresolved.isEmpty() && (resolved.startsWith("http://") || resolved.startsWith("https://"))) {
-                    return FeignResolution(resolved.trimEnd('/'), "guessed from config key ${keyText(elements.first())}")
+                    return FeignResolution(resolved.trimEnd('/'), "guessed from config key ${keyText(elements.first())}", raw = raw, certain = false)
                 }
             }
         }

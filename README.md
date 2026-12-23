@@ -15,6 +15,21 @@ See what your Spring Boot application actually does. Trace requests, inspect SQL
 
 See [CHANGELOG.md](CHANGELOG.md) for what each release contains.
 
+## Generate Feign client URLs
+
+Clients that only have a `name` can get a `url` that is read from the configuration. Clients with the same service name share one key.
+
+1. In **Endpoints**, open the Feign clients and choose **More → Generate Client URLs…**. Right-click a client, or press Alt+Enter on its `@FeignClient`, to do it for one service only.
+2. Check the key and address of each service. Type missing addresses, or fill them from a pattern such as `http://gateway/{name}`. Rows without an address cannot be selected, and guessed addresses are not selected for you.
+3. **Apply** changes the clients and the configuration files together; one undo takes both back. The result is in `tendril-feign-report.yml` in the project folder.
+
+| `name` in the client | Generated `url` |
+|---|---|
+| `${feign.client.cash-credit.name}` | `${feign.client.cash-credit.url}` |
+| `DOMAIN.SUBDOMAIN.cash-credit` | `${feign.client.domain.subdomain.cash-credit.url}` |
+
+Clients of one name that have different urls today are reported as a conflict and left alone. A client with a `url` calls that address directly, without service discovery or load balancing. An `application.yml` in the test resources replaces the main one in tests, so it needs the key too.
+
 ## Investigate a request
 
 1. Start the application with the Tendril recorder. For a custom launch, choose **Recordings → Copy Agent Argument**, add the copied argument to the JVM options and restart the application.

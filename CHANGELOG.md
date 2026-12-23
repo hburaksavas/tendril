@@ -2,6 +2,15 @@
 
 All notable changes to Tendril. The section of the version being built becomes the "What's New" text of the plugin.
 
+## [0.22.0]
+### Feign clients
+- Generate Client URLs gives the clients of each service name one `url`, such as `${feign.client.cash-credit.url}`, and adds the key to the application's YAML or properties files. A name read from `${….name}` gets its `.url` beside it.
+- A preview shows the key and address of every service before anything is written. Start it from the More menu or a client in Endpoints, with Alt+Enter on `@FeignClient`, or from Find Action.
+- Each run writes `tendril-feign-report.yml` with the changes, conflicts and skipped services.
+### Performance
+- Editing a configuration file with many keys of your own no longer searches the whole project for each of them after every change (800 classes, 240 keys: 0.2 s instead of 1.7 s).
+- Finding the addresses of Feign clients that only have a name is much faster in large configurations (200 clients: 0.5 s instead of 4.3 s).
+
 ## [0.21.1]
 ### Recordings
 - Combine path searches with HTTP method, status, duration, handler, client, flow and SQL filters.

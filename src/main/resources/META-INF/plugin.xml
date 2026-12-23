@@ -72,6 +72,10 @@
             <className>dev.tendril.config.DocumentValueKeyIntention</className>
             <category>Tendril</category>
         </intentionAction>
+        <intentionAction>
+            <className>dev.tendril.feign.GenerateClientUrlIntention</className>
+            <category>Tendril</category>
+        </intentionAction>
 
         <!-- MessageSource keys: getMessage("..."), {key} in constraint messages, #{key} in Thymeleaf templates -->
         <psi.referenceContributor language="UAST" implementation="dev.tendril.messages.MessageKeyReferenceContributor"/>
@@ -247,6 +251,8 @@
                 text="Create Feign Client Method…" description="Write the Feign method that calls this endpoint, with its request and response classes, into an open project (the BFF)">
             <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Tendril.FindServiceCalls"/>
         </action>
+        <action id="Tendril.GenerateClientUrls" class="dev.tendril.feign.GenerateClientUrlsAction"
+                text="Generate Client URLs…" description="Give the Feign clients of each service name one url, kept under one key in the configuration files"/>
         <action id="Tendril.MockResponse" class="dev.tendril.mocks.MockResponseAction"
                 text="Mock Response" description="Answer this Feign method or endpoint with a mocked response while the application runs with the recorder">
             <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Tendril.FindServiceCalls"/>

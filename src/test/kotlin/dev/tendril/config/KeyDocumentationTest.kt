@@ -142,6 +142,29 @@ class KeyDocumentationTest : SpringTestCase() {
         assertFalse(descriptions().any { "base.url" in it })
     }
 
+    fun `test whether a key is read follows edits of code and config`() {
+        val code = myFixture.addClass("package app; public class Env { String key = \"app.other\"; }").containingFile
+        val config = myFixture.addFileToProject("application.yml", "app:\n  mode: x\nlink: none\n")
+        fun replace(file: com.intellij.psi.PsiFile, from: String, to: String) =
+            com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project) {
+                val document = com.intellij.psi.PsiDocumentManager.getInstance(project).getDocument(file)!!
+                document.setText(document.text.replace(from, to))
+                com.intellij.psi.PsiDocumentManager.getInstance(project).commitAllDocuments()
+            }
+        fun read() = ConfigUsages.isRead(project, "app.mode")
+        assertFalse(read()) // the key itself does not count
+        replace(code, "app.other", "app.mode")
+        assertTrue(read())
+        replace(code, "app.mode", "app.other")
+        assertFalse(read())
+        replace(config, "none", "\${APP.MODE}")
+        assertTrue(read())
+        replace(config, "\${APP.MODE}", "none")
+        assertFalse(read())
+        myFixture.addFileToProject("beans.xml", "<bean value=\"\${app.mode}\"/>")
+        assertTrue(read())
+    }
+
     private companion object {
         const val LIBRARY = "boot-metadata"
     }

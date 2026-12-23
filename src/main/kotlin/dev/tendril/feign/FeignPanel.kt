@@ -128,6 +128,13 @@ internal class FeignPanel(
                 override fun actionPerformed(e: AnActionEvent) = generateEnvFile()
             })
         }
+        more.add(object : AnAction(
+            "Generate Client URLs…",
+            "Give the clients of each service name one url, kept under one key in the configuration files",
+            null,
+        ) {
+            override fun actionPerformed(e: AnActionEvent) = GenerateClientUrls.start(project) { refresh() }
+        })
         val top = JPanel(BorderLayout()).apply {
             border = dev.tendril.ui.Chrome.topRow()
             add(left, BorderLayout.WEST)
@@ -282,6 +289,9 @@ internal class FeignPanel(
                     s.info.resolution.url?.let { url -> add(action("Copy Address") { copy("Address", url) }) }
                     add(action("Open in Swagger UI of '${s.info.name}'") { openSwagger(s.info, null) })
                     add(Separator.create())
+                    add(action("Generate URL for '${s.info.name}'…") {
+                        GenerateClientUrls.start(project, s.info.def.cls) { refresh() }
+                    })
                     add(action("Set Address for '${s.info.name}'…") { setAddress(s.info) })
                     if (TendrilSettings.getInstance(project).state.serviceUrls.containsKey(s.info.name)) {
                         add(action("Clear Address Override") { clearAddress(s.info) })

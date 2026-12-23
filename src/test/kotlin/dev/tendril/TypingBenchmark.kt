@@ -3,6 +3,7 @@ package dev.tendril
 import com.intellij.codeInspection.InspectionProfileEntry
 import com.intellij.codeInspection.LocalInspectionEP
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiFile
 import java.io.File
@@ -109,12 +110,12 @@ class TypingBenchmark : SpringTestCase() {
     }
 
     /** How long a keystroke (a write action) waits while the plugin computes [work] in a background read action. */
-    private fun blocked(label: String, file: PsiFile, work: () -> Unit) {
+    private fun blocked(label: String, file: PsiFile, edit: (Long) -> String = { " int f$it; " }, before: String = "}", work: () -> Unit) {
         val waits = mutableListOf<Double>()
         for (delay in listOf(30L, 60L, 120L, 250L, 400L, 600L, 900L, 1300L, 1800L, 2500L)) {
             WriteCommandAction.runWriteCommandAction(project) {
                 val doc = PsiDocumentManager.getInstance(project).getDocument(file)!!
-                doc.insertString(doc.text.lastIndexOf('}'), " int f$delay; ")
+                doc.insertString(doc.text.lastIndexOf(before), edit(delay))
                 PsiDocumentManager.getInstance(project).commitAllDocuments()
             }
             val started = java.util.concurrent.CountDownLatch(1)
@@ -129,6 +130,69 @@ class TypingBenchmark : SpringTestCase() {
             promise.cancel()
         }
         out.append(String.format("%-44s typing waited: max %7.0f ms  %s%n", label, waits.maxOrNull() ?: 0.0, waits.map { it.toInt() }))
+    }
+
+    /** A config file with keys of the project's own, checked against Spring Boot's metadata as in a real application. */
+    fun `test typing in a config file`() {
+        if (System.getenv("TENDRIL_BENCH") != "1") return
+        val library = "bench-metadata"
+        val dir = myFixture.tempDirFixture.findOrCreateDir(library)
+        myFixture.tempDirFixture.createFile(
+            "$library/META-INF/spring-configuration-metadata.json", """{"properties":[{"name":"server.port","type":"java.lang.Integer"}]}""",
+        )
+        ModuleRootModificationUtil.addModuleLibrary(module, library, listOf(dir.url), emptyList())
+        try {
+            repeat(800) { i ->
+                myFixture.addClass(
+                    "package app.d${i % 40}; public class Credit$i { private String name; private String address; " +
+                        (1..12).joinToString(" ") { "public String getName$it(String name) { String address = name + \"address\"; return address; }" } + " }",
+                )
+            }
+            val config = myFixture.addFileToProject(
+                "application.yml",
+                "server:\n  port: 8080\nfeign:\n  client:\n" +
+                    (1..120).joinToString("\n") { "    s$it:\n      name: SERVICE$it\n      address: http://host$it" } + "\n",
+            )
+            myFixture.enableInspections(dev.tendril.config.UnknownYamlKeyInspection(), dev.tendril.config.UnusedYamlKeyInspection())
+            measure("application.yml value, own keys", config, "host50", { "host50x$it" })
+            val keys = (1..120).flatMap { listOf("feign.client.s$it.name", "feign.client.s$it.address") }
+            blocked("application.yml, own keys", config, { "      k$it: v\n" }, "    s120:") { keys.forEach { dev.tendril.config.ConfigUsages.isRead(project, it) } }
+        } finally {
+            ModuleRootModificationUtil.updateModel(module) { m -> m.moduleLibraryTable.getLibraryByName(library)?.let { m.moduleLibraryTable.removeLibrary(it) } }
+        }
+        File("build/config-benchmark.txt").writeText(out.toString())
+    }
+
+    /** Many clients with a name only, whose address is looked for in a large config after each change of it. */
+    fun `test typing in a config file with many Feign clients`() {
+        if (System.getenv("TENDRIL_BENCH") != "1") return
+        repeat(200) { myFixture.addClass("package app.f; @org.springframework.cloud.openfeign.FeignClient(name = \"DOMAIN.SUB.service-$it\") public interface Client$it { }") }
+        val config = myFixture.addFileToProject(
+            "application.yml", "app:\n" + (1..3000).joinToString("\n") { "  group$it:\n    value: v$it" } + "\n",
+        )
+        for (p in listOf("dev", "test", "prod")) {
+            myFixture.addFileToProject("application-$p.yml", "app:\n" + (1..1000).joinToString("\n") { "  group$it:\n    value: $p$it" } + "\n")
+        }
+        val works = linkedMapOf<String, () -> Unit>(
+            "config key index" to { dev.tendril.config.ConfigNavigation.allEntries(project) },
+            "profiles" to { dev.tendril.config.ConfigProfiles.knownProfiles(project) },
+            "addresses of the clients" to {
+                dev.tendril.feign.FeignScanner.cached(project).forEach { dev.tendril.feign.FeignResolver.resolve(project, it, null) }
+            },
+            "service map" to { dev.tendril.calls.ServiceSnapshots.live(project) },
+        )
+        for ((label, work) in works) {
+            WriteCommandAction.runWriteCommandAction(project) {
+                val doc = PsiDocumentManager.getInstance(project).getDocument(config)!!
+                doc.insertString(doc.textLength, "  x${label.hashCode()}: 1\n")
+                PsiDocumentManager.getInstance(project).commitAllDocuments()
+            }
+            val start = System.nanoTime()
+            work()
+            out.append(String.format("%-44s once after an edit: %.0f ms%n", label, (System.nanoTime() - start) / 1e6))
+            blocked(label, config, { "  g$it: v\n" }, "  group3000:", work)
+        }
+        File("build/feign-config-benchmark.txt").writeText(out.toString())
     }
 
     fun `test typing is not blocked`() {
