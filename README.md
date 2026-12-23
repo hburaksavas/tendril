@@ -22,6 +22,22 @@ See [CHANGELOG.md](CHANGELOG.md) for what each release contains.
 3. Check **SQL** for counts and elapsed time per template. A SELECT executed at least five times is marked as a possible N+1. Loops and retries can also cause repeats. SQL summaries have no individual start times.
 4. Choose **Generate Test** to create a Java or Kotlin MockMvc test with recorded Feign stubs. You can skip the response body assertion, name JSON keys to omit at every nesting level, or extract the request body into a local variable. Review the generated assertions before committing.
 
+### Narrow down recordings
+
+Combine filters in the search field. Each condition must match. The remaining text searches the path, outgoing host or message destination. Hover over the field for examples.
+
+| Search | Matches |
+|---|---|
+| `/orders method:POST status:5xx min:250ms` | Failed POSTs to paths containing /orders that took at least 250 ms |
+| `handler:Order has:n+1` | Handlers containing Order with a repeated SELECT |
+| `client:Billing status:404` | Billing client calls returning 404 |
+| `flow:3 has:mock` | Mocked calls on flow 3. Flow numbers can repeat across application runs. |
+| `orders has:error` | Failed calls or messages matching orders |
+
+Use `has:sql` to find requests with SQL summaries. In **SQL**, choose **Set SQL baseline**, then select another request. The report shows current minus baseline totals and matches exact SQL templates, listing the largest absolute time changes first. A missing SQL summary cannot establish that a request ran zero queries. **Clear baseline** removes the snapshot.
+
+After replay, **Replay result** lists up to 20 added, removed or changed JSON paths using JSON Pointer syntax. Object key order is ignored, array positions matter and a recorded `"***"` matches any present value. Binary and truncated recordings skip the path report.
+
 ### Multiple applications
 
 Run the services in the same IDE project. Timeline links a Feign call to a unique incoming recording in another application when both carry the same W3C version 00 trace and parent span IDs. Remote bars use recorded wall clocks. Tendril does not inject headers. Missing headers, ambiguous retries and evicted recordings can leave gaps.
@@ -59,6 +75,8 @@ To update, install the newer zip the same way; it replaces the old version.
 ./gradlew test            # unit, light-fixture and recorder tests
 ./gradlew runIde          # a sandbox IDE with the plugin
 ```
+
+To use a local IntelliJ IDEA installation, add `-PtendrilLocalIde=/path/to/idea` to the Gradle command. With the remaining dependencies cached, add `--offline` to build without downloading dependencies.
 
 `recorder/` is a separate module: the agent jar that records a running application. It is built and bundled into the plugin
 by `buildPlugin`; its tests run with `./gradlew :recorder:test`. What the recorder costs the application is measured by

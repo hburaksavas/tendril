@@ -81,6 +81,7 @@ class RecordingTextTest {
         val body = RecordingText.comparison(incoming, HttpResult(200, emptyList(), "{\"id\":2}", 5, 8))
         assertTrue(body.startsWith("Same status, different body"))
         assertTrue(body.contains("recorded body"))
+        assertTrue(body.contains("Changed  /id"))
 
         val status = RecordingText.comparison(incoming, HttpResult(500, emptyList(), "", 5, 0))
         assertTrue(status.startsWith("Different: recorded 200, now 500"))

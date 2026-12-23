@@ -47,8 +47,6 @@ import dev.tendril.http.ParsedRequest
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.datatransfer.StringSelection
-import com.google.gson.JsonElement
-import com.google.gson.JsonParser
 import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -105,6 +103,11 @@ internal class RecordingPane(
     }
     private val pathSearch = SearchTextField(false).apply {
         textEditor.emptyText.text = if (kind == RecordingKind.MESSAGE) "Filter by destination" else "Filter by path"
+        textEditor.toolTipText = when (kind) {
+            RecordingKind.INCOMING -> "Combine a path with method:GET status:5xx min:250ms handler:Order flow:3 has:sql has:n+1 has:mock"
+            RecordingKind.OUTGOING -> "Combine a path or host with method:POST status:404 min:250ms client:Order flow:3 has:mock"
+            RecordingKind.MESSAGE -> "Combine a destination with min:250ms or has:error"
+        }
         textEditor.accessibleContext.accessibleName = "Filter recordings"
     }
     /** Only HTTP 4xx and 5xx responses and failed requests; a toggle button next to the path filter. */
@@ -127,6 +130,9 @@ internal class RecordingPane(
     private val responseHeaders = Editors.viewer(project)
     private val replay = Editors.viewer(project)
     private val sql = Editors.viewer(project)
+    private val pinSql = ActionLink("Set SQL baseline")
+    private val clearSql = ActionLink("Clear baseline")
+    private var baseline: SqlReport? = null
     private val details = dev.tendril.ui.TabStrip(project, parent)
     private val queryInfo = javax.swing.JLabel()
     private val timeline = WaterfallPanel()
@@ -177,7 +183,22 @@ internal class RecordingPane(
                 add(queryInfo, BorderLayout.NORTH)
                 add(ScrollPaneFactory.createScrollPane(timeline, true), BorderLayout.CENTER)
             })
-            details.add("SQL", sql)
+            pinSql.addActionListener {
+                val r = list.selectedValue ?: return@addActionListener
+                baseline = sqlReport(r)
+                showSql(r)
+            }
+            clearSql.addActionListener {
+                baseline = null
+                showSql(list.selectedValue)
+            }
+            details.add("SQL", JPanel(BorderLayout()).apply {
+                add(JPanel(FlowLayout(FlowLayout.LEADING)).apply {
+                    add(pinSql)
+                    add(clearSql)
+                }, BorderLayout.NORTH)
+                add(sql, BorderLayout.CENTER)
+            })
         }
 
         replayButton.addActionListener { replaySelected() }
@@ -251,6 +272,7 @@ internal class RecordingPane(
     fun show(recordings: List<Recording>) {
         // The window refreshes on a timer; rebuilding identical content would reset what the user is reading.
         if (recordings.size == stored.size && recordings.indices.all { recordings[it] === stored[it] }) return
+        if (recordings.isEmpty()) baseline = null
         stored = recordings
         val selected = list.selectedValue
         // newer recordings push the oldest out of a full store: the one being read stays until another is selected
@@ -285,11 +307,10 @@ internal class RecordingPane(
 
     /** [arrived]: the filters are the same and only recordings came or went, so the list stays where it was scrolled to. */
     private fun refreshList(arrived: Boolean = false) {
-        val query = pathSearch.text.trim()
+        val filter = RecordingFilter(pathSearch.text)
         val recordings = shown.filter { recording ->
-            val matchesPath = query.isEmpty() || filterText(recording).contains(query, ignoreCase = true)
             val matchesError = !errorsOnly || recording.error != null || (recording.status ?: 0) in 400..599
-            matchesPath && matchesError && route?.let { RecordingText.matchesRoute(recording, it) } != false
+            matchesError && filter.matches(recording) && route?.let { RecordingText.matchesRoute(recording, it) } != false
         }
         updateEmptyText()
         val selected = list.selectedValue
@@ -334,11 +355,6 @@ internal class RecordingPane(
     private fun updateRowHeight() {
         list.fixedCellHeight = if (kind == RecordingKind.MESSAGE) JBUI.scale(28) else httpRenderer.rowHeight(list.font)
     }
-
-    /** What the filter field searches: the path (with the host for an outgoing call), or a message's destination. */
-    private fun filterText(r: Recording): String = if (kind == RecordingKind.MESSAGE) {
-        listOfNotNull(r.transport, r.destination, r.routingKey, r.exchange, if (r.sent) "sent" else "received").joinToString(" ")
-    } else RecordingText.shortUrl(r, kind)
 
     private fun updateNewRecordings() {
         val count = (0 until model.size).count { model.getElementAt(it) in pendingRecordings }
@@ -465,17 +481,24 @@ internal class RecordingPane(
             queryInfo.text = if (count == 0L) "" else "$count SQL executions · ${queries.sumOf { it.durationMicros } / 1000.0} ms" +
                 if (suspects > 0) " · Possible N+1 ($suspects templates) — see SQL" else ""
             details.setTitle(4, if (count > 0) "SQL ($count)" else "SQL")
-            val text = when {
-                r == null -> ""
-                queries.isEmpty() -> if (RecorderSettings.getInstance().recordSql) "No SQL was run while serving this request."
-                else "SQL recording is switched off (Settings | Tools | Tendril | Recorder)."
-                else -> queries.sortedByDescending { it.count }.joinToString("\n\n") { query ->
-                    val millis = java.math.BigDecimal.valueOf(query.durationMicros, 3).stripTrailingZeros().toPlainString()
-                    (if (query.possibleNPlusOne) "Possible N+1 · " else "") + "${query.count} executions · $millis ms total\n${query.template}"
-                }
-            }
-            Editors.show(sql, text, PlainTextFileType.INSTANCE)
+            showSql(r)
         }
+    }
+
+    private fun sqlReport(r: Recording) = SqlReport(
+        "${RecordingText.TIME.format(Date(r.time))} ${r.method} ${r.pattern ?: RecordingText.shortUrl(r, kind).substringBefore('?')}", r.sql,
+    )
+
+    private fun showSql(r: Recording?) {
+        pinSql.isEnabled = !r?.sql.isNullOrEmpty()
+        clearSql.isVisible = baseline != null
+        val text = when {
+            r == null -> ""
+            r.sql.isNotEmpty() -> sqlReport(r).render(baseline)
+            !RecorderSettings.getInstance().recordSql -> "SQL recording is switched off (Settings | Tools | Tendril | Recorder)."
+            else -> "No SQL was recorded for this request."
+        }
+        Editors.show(sql, text, PlainTextFileType.INSTANCE)
     }
 
     private fun showTimeline(r: Recording?) {
@@ -716,28 +739,20 @@ internal object RecordingText {
 
     private const val HIDDEN = "***"
 
-    /** Whether [now] is the JSON [recorded] was, whatever it holds where the recorder hid a secret. */
-    private fun matches(recorded: JsonElement, now: JsonElement): Boolean = when {
-        recorded.isJsonPrimitive && recorded.asString == HIDDEN -> true
-        recorded.isJsonObject && now.isJsonObject -> recorded.asJsonObject.keySet() == now.asJsonObject.keySet() &&
-            recorded.asJsonObject.entrySet().all { (key, value) -> matches(value, now.asJsonObject.get(key)) }
-        recorded.isJsonArray && now.isJsonArray -> recorded.asJsonArray.size() == now.asJsonArray.size() &&
-            recorded.asJsonArray.zip(now.asJsonArray).all { (a, b) -> matches(a, b) }
-        else -> recorded == now
-    }
-
     /** The replay result next to what was recorded. */
     fun comparison(recorded: Recording, now: HttpResult): String = buildString {
         val sameStatus = recorded.status == now.status
         val binary = recorded.responseBodyEncoding == "base64"
         val before = recorded.responseBody?.let { if (binary) it else HttpExecutor.pretty(it).trim() }
         val after = HttpExecutor.pretty(now.body).trim()
+        val diff = if (!binary && !recorded.responseBodyTruncated && recorded.responseBody != null)
+            ReplayDiff.compare(recorded.responseBody, now.body) else null
         val sameBody = when {
+            diff != null -> diff.same
             before == null -> after.isEmpty()
             // a character cut in half at the end reads as U+FFFD
             recorded.responseBodyTruncated -> now.body.startsWith(recorded.responseBody.trimEnd('\uFFFD'))
-            else -> before == after || before.contains("\"$HIDDEN\"") &&
-                runCatching { matches(JsonParser.parseString(before), JsonParser.parseString(after)) }.getOrDefault(false)
+            else -> before == after
         }
         append(
             when {
@@ -749,10 +764,11 @@ internal object RecordingText {
             },
         )
         append("${now.status} ${HttpExecutor.reason(now.status)}   ${now.millis} ms\n")
+        if (diff != null && !diff.same) append(diff.summary())
         hidden(recorded)?.let { append(it).append('\n') }
         append('\n')
         now.headers.forEach { append("${it.first}: ${it.second}\n") }
-        append("\n").append(if (binary && sameStatus) "Binary body, ${now.bytes} bytes" else after).append('\n')
+        append("\n").append(if (binary) "Binary body, ${now.bytes} bytes" else after).append('\n')
         if (!sameBody && !binary && before != null) append("\n--- recorded body ---\n").append(before).append('\n')
     }
 }

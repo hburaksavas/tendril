@@ -14,7 +14,8 @@ repositories {
 
 dependencies {
     intellijPlatform {
-        intellijIdea("2025.3.6")
+        val localIde = providers.gradleProperty("tendrilLocalIde").orNull
+        if (localIde != null) local(localIde) else intellijIdea("2025.3.6")
         bundledPlugin("com.intellij.java")
         bundledPlugin("com.intellij.properties")
         bundledPlugin("org.jetbrains.plugins.yaml")

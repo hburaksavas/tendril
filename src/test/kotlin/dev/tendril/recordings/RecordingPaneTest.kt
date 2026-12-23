@@ -9,6 +9,24 @@ import javax.swing.JFrame
 
 class RecordingPaneTest : BasePlatformTestCase() {
 
+    fun `test structured filter stays active when new recordings arrive`() {
+        val pane = RecordingPane(project, RecordingKind.INCOMING, testRootDisposable)
+        val recordings = (1..3).map(::http)
+        pane.show(recordings)
+        val list = UIUtil.findComponentOfType(pane, JBList::class.java)!!
+        val search = UIUtil.findComponentOfType(pane, com.intellij.ui.SearchTextField::class.java)!!
+        search.text = "method:POST /r2 status:2xx"
+        assertEquals(1, list.model.size)
+        assertSame(recordings[1], list.selectedValue)
+        pane.show(listOf(http(20)) + recordings)
+        assertEquals(2, list.model.size)
+        assertSame(recordings[1], list.selectedValue)
+        search.text = "status:404"
+        assertEquals(0, list.model.size)
+        search.text = ""
+        assertEquals(4, list.model.size)
+    }
+
     private fun http(id: Int) = Recording.fromJson(
         JsonParser.parseString(
             """{"kind":"http_in","time":$id,"method":"POST","url":"http://localhost/r$id","status":200,

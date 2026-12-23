@@ -2,6 +2,12 @@
 
 All notable changes to Tendril. The section of the version being built becomes the "What's New" text of the plugin.
 
+## [0.21.1]
+### Recordings
+- Combine path searches with HTTP method, status, duration, handler, client, flow and SQL filters.
+- Set a SQL baseline and compare execution counts and elapsed time across requests.
+- Replay results list changed JSON paths and ignore object key order.
+
 ## [0.21.0]
 ### Recordings
 - Timeline shows SQL totals and links remote requests using existing W3C trace headers. The SQL tab flags repeated SELECT statements as possible N+1 queries.
