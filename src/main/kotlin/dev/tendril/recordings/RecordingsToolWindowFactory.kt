@@ -85,13 +85,20 @@ class RecordingsToolWindowFactory : ToolWindowFactory, DumbAware {
 internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayout()), Disposable {
     private val store = RecordingStore.getInstance(project)
     // the connection state and the setup menu sit in the tab row, so the window has one top bar; each tab needs its own copy
-    private val statuses = List(4) { SimpleColoredComponent().apply { isOpaque = false } }
+    private val statuses = List(5) { SimpleColoredComponent().apply { isOpaque = false } }
     private val tabs = dev.tendril.ui.TabStrip(project, this)
     private val panes = mapOf(
         RecordingKind.INCOMING to RecordingPane(project, RecordingKind.INCOMING, this, onSetup = ::addToRunConfiguration),
         RecordingKind.OUTGOING to RecordingPane(project, RecordingKind.OUTGOING, this, onSetup = ::addToRunConfiguration),
         RecordingKind.MESSAGE to RecordingPane(project, RecordingKind.MESSAGE, this, onSetup = ::addToRunConfiguration),
     )
+
+    private var compact = false
+    private val overview = RecordingOverview { kind, filter, item ->
+        val pane = panes.getValue(kind)
+        pane.openFilter(filter, item)
+        tabs.select(pane)
+    }
 
     init {
         // several applications of the project running at once: which one the IDE talks to
@@ -125,12 +132,23 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
             "Mocks", AllIcons.FileTypes.Json, "Mocks: responses the recorder gives instead of a Feign call or a controller",
             dev.tendril.mocks.MocksPane(project, this), side(3),
         )
+        tabs.addIconTab("Overview", AllIcons.Toolwindows.Documentation, "Recorded traffic and diagnostics",
+            com.intellij.ui.ScrollPaneFactory.createScrollPane(overview, true), side(4))
+        tabs.onSelect { if (tabs.selectedIndex == 4) overview.update(store.snapshotAll()) else overview.reset() }
         add(tabs.component, BorderLayout.CENTER)
-
         store.addListener(this) { ApplicationManager.getApplication().invokeLater({ update() }, ModalityState.any()) }
         // the connection state fades after the application stops, with no event to tell us
         Timer(5000) { update() }.apply { isRepeats = true; start() }.also { timer -> Disposer.register(this) { timer.stop() } }
         update()
+    }
+
+    override fun doLayout() {
+        val narrow = width < com.intellij.util.ui.JBUI.scale(750)
+        if (narrow != compact) {
+            compact = narrow
+            update()
+        }
+        super.doLayout()
     }
 
     override fun dispose() {}
@@ -142,9 +160,21 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
     }
 
     private fun update() {
+        val data = store.snapshotAll()
+        if (tabs.selectedIndex == 4) overview.update(data)
         panes.forEach { (kind, pane) ->
-            pane.show(store.snapshot(kind))
-            tabs.setTooltip(kind.ordinal, "${TITLES.getValue(kind)}: ${store.snapshot(kind).size}")
+            val items = data.getValue(kind)
+            pane.show(items)
+            val errors = items.count(RecordingFilter("has:error")::matches)
+            val title = TITLES.getValue(kind)
+            val count = if (items.isEmpty()) "" else " (${items.size}" +
+                (if (errors > 0) " · $errors errors" else "") + ")"
+            tabs.setTitle(kind.ordinal, if (compact) when (kind) {
+                RecordingKind.INCOMING -> "In"
+                RecordingKind.OUTGOING -> "Out"
+                RecordingKind.MESSAGE -> "Msg"
+            } else title + count)
+            tabs.setTooltip(kind.ordinal, title + count)
         }
         // a dot and a word; the port and what to do are in the tooltip
         val port = RecorderServer.getInstance().port
@@ -171,8 +201,8 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
                 connected -> "Connected"
                 else -> "Waiting"
             }
-            status.append(word, SimpleTextAttributes.GRAYED_ATTRIBUTES)
-            status.toolTipText = when {
+            status.append(if (compact) "" else word, SimpleTextAttributes.GRAYED_ATTRIBUTES)
+            status.toolTipText = "$word · " + when {
                 port == 0 -> "The IDE could not open the recorder port; see the recorder settings"
                 paused -> buildString {
                     append("Recording is paused")

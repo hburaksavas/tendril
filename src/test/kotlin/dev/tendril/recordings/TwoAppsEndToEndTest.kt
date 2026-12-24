@@ -55,13 +55,33 @@ class TwoAppsEndToEndTest : BasePlatformTestCase() {
         assertEquals("/orders", store.snapshot(RecordingKind.INCOMING).first().url)
     }
 
-    private fun start(classpath: String, name: String): Process {
+    fun `test spring kafka send reaches the messages list through the agent`() {
+        val classpath = checkNotNull(System.getProperty("tendril.sample.classpath"))
+        val store = RecordingStore.getInstance(project)
+        start(classpath, "message-sample", "dev.tendril.recorder.MessageSample")
+        await("Kafka send and producer diagnostics") {
+            store.snapshot(RecordingKind.MESSAGE).isNotEmpty() &&
+                store.connectedApps().any { it.messageHooks?.contains("producer") == true }
+        }
+        val pane = RecordingPane(project, RecordingKind.MESSAGE, testRootDisposable)
+        pane.show(store.snapshot(RecordingKind.MESSAGE))
+        pane.openFilter("direction:sent")
+        val list = com.intellij.util.ui.UIUtil.findComponentOfType(pane, com.intellij.ui.components.JBList::class.java)!!
+        val event = list.selectedValue as Recording
+        assertEquals("orders", event.destination)
+        assertEquals("order-7", event.routingKey)
+        assertEquals("kafka", event.transport)
+        pane.openFilter("direction:received")
+        assertEquals(0, list.model.size)
+    }
+
+    private fun start(classpath: String, name: String, main: String = "dev.tendril.recorder.TwoAppsRestartTest\$App"): Process {
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
         val log = File.createTempFile(name, ".log")
         println("$name log: $log")
         return ProcessBuilder(
             java, RecorderAgent.rawArgument(project), "-cp", classpath,
-            "dev.tendril.recorder.TwoAppsRestartTest\$App", "--spring.application.name=$name", "--server.port=0",
+            main, "--spring.application.name=$name", "--server.port=0",
         ).redirectErrorStream(true).redirectOutput(log).start().also { processes += it }
     }
 

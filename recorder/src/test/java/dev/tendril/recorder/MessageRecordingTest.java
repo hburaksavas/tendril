@@ -60,6 +60,33 @@ class MessageRecordingTest {
 
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
+    void springInstallsBothAdaptersAndDeliversKafkaWithoutManualPostProcessing() throws Exception {
+        try (var context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+            context.register(RecorderAutoConfiguration.class);
+            context.registerBean("ordersFactory", ConcurrentKafkaListenerContainerFactory.class, () -> {
+                var factory = new ConcurrentKafkaListenerContainerFactory<Object, Object>();
+                factory.setConsumerFactory(new DefaultKafkaConsumerFactory<>(Map.of()));
+                return factory;
+            });
+            context.registerBean("rabbitFactory", SimpleRabbitListenerContainerFactory.class,
+                    () -> new SimpleRabbitListenerContainerFactory());
+            context.refresh();
+            String status = MessageHooks.describe(context);
+            assertTrue(status.contains("Kafka: batch, listener"), status);
+            assertTrue(status.contains("RabbitMQ: listener"), status);
+            var factory = context.getBean("ordersFactory", ConcurrentKafkaListenerContainerFactory.class);
+            var container = factory.createContainer("orders");
+            var getter = org.springframework.kafka.listener.AbstractMessageListenerContainer.class
+                    .getDeclaredMethod("getRecordInterceptor");
+            getter.setAccessible(true);
+            var interceptor = (RecordInterceptor) getter.invoke(container);
+            interceptor.intercept(new ConsumerRecord<>("orders", 0, 1L, "key", "value"), null);
+            assertTrue(nextMessage().contains("\"destination\":\"orders\""));
+        }
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
     void aKafkaListenerRecordReachesTheIde() throws Exception {
         var factory = new ConcurrentKafkaListenerContainerFactory<Object, Object>();
         factory.setConsumerFactory(new DefaultKafkaConsumerFactory<>(Map.of()));

@@ -27,6 +27,23 @@ class RecordingPaneTest : BasePlatformTestCase() {
         assertEquals(4, list.model.size)
     }
 
+    fun `test overview opens the peak request and filters errors`() {
+        val pane = RecordingPane(project, RecordingKind.INCOMING, testRootDisposable)
+        val records = listOf(http(1), http(2))
+        pane.show(records)
+        val overview = RecordingOverview { kind, filter, item ->
+            assertEquals(RecordingKind.INCOMING, kind)
+            pane.openFilter(filter, item)
+        }
+        overview.update(mapOf(RecordingKind.INCOMING to records))
+        val links = overview.components.filterIsInstance<com.intellij.ui.components.ActionLink>()
+        val list = UIUtil.findComponentOfType(pane, JBList::class.java)!!
+        links.first { it.text.endsWith("/r2") }.doClick()
+        assertSame(records.last(), list.selectedValue)
+        links.first { it.text.contains("errors") }.doClick()
+        assertEquals(0, list.model.size)
+    }
+
     private fun http(id: Int) = Recording.fromJson(
         JsonParser.parseString(
             """{"kind":"http_in","time":$id,"method":"POST","url":"http://localhost/r$id","status":200,

@@ -67,6 +67,7 @@ final class ControlServer {
                 last[0] = now;
                 Sender.send(Sender.stats(Json.object().str("kind", "hello").source())
                         .num("pid", ProcessHandle.current().pid()).num("httpPort", httpPort(context))
+                        .str("messageHooks", MessageHooks.describe(context))
                         .str("mocks", Mocks.version()).bool("recording", !Sender.paused()).build());
             } catch (Throwable ignored) {
                 // announce again next time

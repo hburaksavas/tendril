@@ -1,6 +1,12 @@
 package dev.tendril.endpoints
 
 import dev.tendril.TendrilIcons
+import dev.tendril.ui.choice
+import dev.tendril.ui.quickMenu
+import dev.tendril.recordings.RecordingKind
+import dev.tendril.recordings.RecordingStore
+import dev.tendril.recordings.routeLabel
+import dev.tendril.recordings.RecordingsToolWindowFactory
 import com.intellij.icons.AllIcons
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.notification.NotificationGroupManager
@@ -143,6 +149,109 @@ internal class EndpointsPanel(
     private var all: List<Endpoint> = emptyList()
     private var baseUrl: String? = null
     private val props = PropertiesComponent.getInstance(project)
+    private val favoritesKey = "tendril.endpoint.favorites"
+    private val recentKey = "tendril.endpoint.recent"
+    private val favorites = props.getList(favoritesKey).orEmpty().toMutableSet()
+    private val recent = props.getList(recentKey).orEmpty().toMutableList()
+    private var scope = "All"
+    private val scopeMenu = quickMenu("All") {
+        for (name in listOf("All", "Favorites", "Recent")) choice(name) { changeScope(name) }
+    }
+    private val store = RecordingStore.getInstance(project)
+    private var latest = emptyMap<String, dev.tendril.recordings.Recording>()
+    private val hover = JPanel(java.awt.GridLayout(1, 0))
+    private var target: Endpoint? = null
+
+    private fun changeScope(name: String) {
+        scope = name
+        scopeMenu.text = name
+        applyFilter()
+    }
+
+    private fun Endpoint.key() = "$className#$methodName $httpMethod $path"
+
+    private fun remember(e: Endpoint) {
+        recent.remove(e.key())
+        recent.add(0, e.key())
+        while (recent.size > 20) recent.removeLast()
+        props.setList(recentKey, recent)
+    }
+
+    private fun favorite(e: Endpoint) {
+        if (!favorites.add(e.key())) favorites.remove(e.key())
+        props.setList(favoritesKey, favorites.toList())
+        applyFilter()
+    }
+
+    private fun send(e: Endpoint) {
+        remember(e)
+        readInBackground(project, this, { EndpointRequests.http(project, e) }) { text -> host.sendRequest(text) }
+    }
+
+    private fun copyUrl(e: Endpoint) {
+        remember(e)
+        readInBackground(project, this, { EndpointRequests.url(project, e) }) { copy("URL", it) }
+    }
+
+    private fun recordings(e: Endpoint) {
+        remember(e)
+        RecordingsToolWindowFactory.showRoute(project, e)
+    }
+
+    private fun updateMetrics() {
+        latest = buildMap {
+            for (r in store.snapshot(RecordingKind.INCOMING)) {
+                val label = r.routeLabel()
+                putIfAbsent(label, r)
+                putIfAbsent("ANY " + label.substringAfter(' '), r)
+            }
+        }
+        tree.treeDidChange()
+    }
+
+    private fun installHover() {
+        fun button(title: String, image: Icon, run: (Endpoint) -> Unit) {
+            hover.add(javax.swing.JButton(image).apply {
+                toolTipText = title
+                accessibleContext.accessibleName = title
+                isFocusable = false
+                margin = java.awt.Insets(0, 0, 0, 0)
+                addActionListener { target?.let(run) }
+            })
+        }
+        button("Send Request", AllIcons.Actions.Execute, ::send)
+        button("Copy URL", AllIcons.Actions.Copy, ::copyUrl)
+        button("Show Route Recordings", TendrilIcons.Incoming, ::recordings)
+        button("Toggle Favorite", AllIcons.Nodes.Favorite, ::favorite)
+        hover.isVisible = false
+        tree.add(hover)
+        tree.addMouseMotionListener(object : java.awt.event.MouseMotionAdapter() {
+            override fun mouseMoved(e: MouseEvent) {
+                val row = tree.getClosestRowForLocation(e.x, e.y)
+                val bounds = tree.getRowBounds(row)
+                val node = tree.getPathForRow(row)?.lastPathComponent as? DefaultMutableTreeNode
+                target = node?.userObject as? Endpoint
+                if (bounds == null || e.y !in bounds.y until bounds.y + bounds.height || target == null) {
+                    hover.isVisible = false
+                    return
+                }
+                val rect = tree.visibleRect
+                val width = JBUI.scale(96)
+                hover.setBounds(rect.x + rect.width - width, bounds.y, width, bounds.height)
+                hover.isVisible = rect.width > JBUI.scale(210)
+            }
+        })
+        tree.addMouseListener(object : MouseAdapter() {
+            override fun mouseExited(e: MouseEvent) {
+                if (!hover.bounds.contains(e.point)) hover.isVisible = false
+            }
+        })
+        tree.addTreeExpansionListener(object : javax.swing.event.TreeExpansionListener {
+            override fun treeExpanded(e: javax.swing.event.TreeExpansionEvent) { hover.isVisible = false }
+            override fun treeCollapsed(e: javax.swing.event.TreeExpansionEvent) { hover.isVisible = false }
+        })
+    }
+
     private val status = JBLabel().apply {
         foreground = JBColor.GRAY
         font = UIUtil.getLabelFont(UIUtil.FontSize.SMALL)
@@ -163,6 +272,13 @@ internal class EndpointsPanel(
         }
 
     init {
+        installHover()
+        updateMetrics()
+        store.addListener(this) {
+            com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater({
+                if (!Disposer.isDisposed(this)) updateMetrics()
+            }, ModalityState.any())
+        }
         tree.isRootVisible = false
         tree.showsRootHandles = true
         renderer.install(tree)
@@ -192,6 +308,8 @@ internal class EndpointsPanel(
                 BorderLayout.WEST,
             )
             add(search, BorderLayout.CENTER)
+            scopeMenu.border = JBUI.Borders.emptyLeft(6)
+            add(scopeMenu, BorderLayout.EAST)
         }
         add(top, BorderLayout.NORTH)
         add(ScrollPaneFactory.createScrollPane(tree, true), BorderLayout.CENTER)
@@ -227,8 +345,10 @@ internal class EndpointsPanel(
         val q = search.text.trim().lowercase()
         val activeFile = if (focusMode) FileEditorManager.getInstance(project).selectedEditor?.file else null
 
+        hover.isVisible = false
         val shown = all.filter { e ->
-            (q.isEmpty() || "${e.httpMethod} ${e.path} ${e.className}".lowercase().contains(q)) &&
+            (scope == "All" || e.key() in (if (scope == "Favorites") favorites else recent)) &&
+                (q.isEmpty() || "${e.httpMethod} ${e.path} ${e.className}".lowercase().contains(q)) &&
                 (!focusMode || (activeFile != null && e.method.virtualFile == activeFile))
         }
 
@@ -239,6 +359,13 @@ internal class EndpointsPanel(
                 empty.appendText("No endpoints found")
                 empty.appendLine("Classes annotated with @RestController or @Controller are listed here.")
                 empty.appendLine("Scan again", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) { refresh() }
+            }
+            scope != "All" && shown.isEmpty() -> {
+                empty.appendText("No matching endpoints in $scope")
+                empty.appendLine("Show all endpoints", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) {
+                    search.text = ""
+                    changeScope("All")
+                }
             }
             focusMode && activeFile == null -> {
                 empty.appendText("No editor is open")
@@ -262,13 +389,16 @@ internal class EndpointsPanel(
         renderer.painter.primaryColumn = minOf(
             JBUI.scale(420), shown.maxOfOrNull { renderer.painter.measure(Palette.path(it.path)) } ?: 0,
         )
-        // the status line only speaks while a filter hides something
-        status.text = "${shown.size} of ${all.size} endpoints"
-        status.isVisible = shown.size != all.size && all.isNotEmpty()
+        val profile = dev.tendril.config.SpringProfile.get(project) ?: "Default"
+        status.text = listOfNotNull(profile, baseUrl, "${shown.size} of ${all.size} endpoints").joinToString(" · ")
+        status.toolTipText = status.text
+        status.isVisible = all.isNotEmpty()
         onCount(listOfNotNull("${all.size}", baseUrl?.let { "base address $it" }).joinToString(", "))
 
         root.removeAllChildren()
-        if (grouped) {
+        if (scope == "Recent") {
+            shown.sortedBy { recent.indexOf(it.key()) }.forEach { root.add(DefaultMutableTreeNode(it)) }
+        } else if (grouped) {
             shown.groupBy { it.className }.toSortedMap().forEach { (controller, endpoints) ->
                 val node = DefaultMutableTreeNode(controller)
                 endpoints.forEach { node.add(DefaultMutableTreeNode(it)) }
@@ -287,7 +417,13 @@ internal class EndpointsPanel(
                 p.badge = item.httpMethod
                 p.badgeColor = Palette.method(item.httpMethod)
                 p.primary = Palette.path(item.path)
-                p.secondary = listOf(Fragment(item.methodName, Palette.MUTED))
+                p.secondary = buildList {
+                    if (item.key() in favorites) add(Fragment("★ ", Palette.REDIRECT))
+                    latest["${item.httpMethod} ${item.path}"]?.let {
+                        add(Fragment("${it.status ?: "Failed"} · ${it.durationMs} ms   ", Palette.status(it.status)))
+                    }
+                    add(Fragment(item.methodName, Palette.MUTED))
+                }
             }
             is String -> {
                 p.icon = AllIcons.Nodes.Class
@@ -301,6 +437,7 @@ internal class EndpointsPanel(
 
     private fun navigate() {
         val endpoint = selectedEndpoint() ?: return
+        remember(endpoint)
         readInBackground(project, this, { descriptorOf(endpoint.method.element) }) { it?.navigate(true) }
     }
 
@@ -317,13 +454,12 @@ internal class EndpointsPanel(
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
         }
         return DefaultActionGroup(
-            action("Send Request") {
-                readInBackground(project, this, { EndpointRequests.http(project, it) }) { text -> host.sendRequest(text) }
-            },
+            action("Send Request", ::send),
+            action("Toggle Favorite", ::favorite),
             Separator.create(),
             action("Go to Source") { navigate() },
-            action("Show Route Recordings") { dev.tendril.recordings.RecordingsToolWindowFactory.showRoute(project, it) },
-            action("Copy URL") { readInBackground(project, this, { EndpointRequests.url(project, it) }) { copy("URL", it) } },
+            action("Show Route Recordings", ::recordings),
+            action("Copy URL", ::copyUrl),
             action("Copy as cURL") {
                 readInBackground(project, this, { EndpointRequests.curl(project, it) }) { copy("cURL command", it) }
             },

@@ -140,6 +140,7 @@ data class RunningApp(
     /** Whether it records (false: switched off from the IDE); null when its recorder cannot be switched. */
     val recording: Boolean? = null,
     val delivery: String? = null,
+    val messageHooks: String? = null,
 ) {
     /** `order-service :8081`, or the name alone. */
     val label: String get() = name + (httpPort?.let { " :$it" } ?: "")
@@ -198,7 +199,7 @@ class RecordingStore(val project: Project) : Disposable {
      * An application announced itself: [id] is its run (null for recorders before 0.18, which are told apart by
      * their control port), [mocks] the version of the mocks it holds.
      */
-    fun hello(id: String?, name: String?, controlPort: Int, httpPort: Int?, pid: Long?, mocks: String?, recording: Boolean? = null, delivery: String? = null): RunningApp {
+    fun hello(id: String?, name: String?, controlPort: Int, httpPort: Int?, pid: Long?, mocks: String?, recording: Boolean? = null, delivery: String? = null, messageHooks: String? = null): RunningApp {
         val now = System.currentTimeMillis()
         val key = id?.takeIf { it.isNotEmpty() } ?: "port:$controlPort"
         val app = apps.compute(key) { _, old ->
@@ -212,6 +213,7 @@ class RecordingStore(val project: Project) : Disposable {
                 lastContact = now,
                 mocks = mocks,
                 delivery = delivery,
+                messageHooks = messageHooks ?: old?.messageHooks,
                 recording = recording ?: old?.recording, // a recording says nothing of it: keep what the hello said
             )
         }!!
@@ -291,7 +293,8 @@ class RecordingStore(val project: Project) : Disposable {
     }
 
     override fun dispose() {
-        RecorderServer.getInstance().unregister(project)
+        com.intellij.openapi.application.ApplicationManager.getApplication()
+            .getServiceIfCreated(RecorderServer::class.java)?.unregister(project)
     }
 
     companion object {

@@ -11,6 +11,19 @@ class RecordingDiagnosticsTest {
             "sql":[{"template":"select id from orders","count":5,"durationMicros":1020}]}"""
     ).asJsonObject)!!
 
+    @Test fun overviewAndSqlDiagnostics() {
+        assertEquals("POST /orders/4", request.routeLabel())
+        assertFalse(RecordingFilter("has:slow-sql").matches(request))
+        val slow = Recording.fromJson(JsonParser.parseString(
+            """{"kind":"http_in","sql":[{"template":"update item","count":1,"durationMicros":500000}]}"""
+        ).asJsonObject)!!
+        assertTrue(RecordingFilter("has:slow-sql").matches(slow))
+        val report = SqlReport("request", request.sql + slow.sql)
+        assertTrue(report.render().indexOf("update item") < report.render().indexOf("select id"))
+        assertTrue(report.render(byCount = true).indexOf("select id") < report.render(byCount = true).indexOf("update item"))
+        assertFalse(report.render(compact = true).contains("orders"))
+    }
+
     @Test fun combinedFilters() {
         for (query in listOf("", "orders/4?x=1", "method:post /ORDERS status:5xx min:250ms",
             "handler:order flow:3 has:sql has:n+1 has:mock has:error status:503 min:250")) {

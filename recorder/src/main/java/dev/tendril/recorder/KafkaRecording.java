@@ -24,7 +24,7 @@ import java.util.List;
  * listeners the application set keep working.
  */
 @SuppressWarnings({"rawtypes", "unchecked"})
-final class KafkaRecording implements BeanPostProcessor {
+final class KafkaRecording extends MessageHooks implements BeanPostProcessor {
 
     @Override
     public Object postProcessBeforeInitialization(Object bean, String beanName) {
@@ -34,7 +34,9 @@ final class KafkaRecording implements BeanPostProcessor {
                 if (!(existing instanceof Recorder)) {
                     factory.setRecordInterceptor(new Recorder(existing));
                 }
+                installed.add("listener");
             } catch (ReflectiveOperationException | RuntimeException ignored) {
+                failed.add("listener");
                 // an unexpected Spring Kafka version: record nothing rather than break the application
             }
             try {
@@ -42,7 +44,9 @@ final class KafkaRecording implements BeanPostProcessor {
                 if (!(existing instanceof BatchRecorder)) {
                     factory.setBatchInterceptor(new BatchRecorder(existing));
                 }
+                installed.add("batch");
             } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                failed.add("batch");
                 // Spring Kafka before 2.7 has no batch interceptors
             }
         }
@@ -54,7 +58,9 @@ final class KafkaRecording implements BeanPostProcessor {
                 if (!(existing instanceof SendRecorder)) {
                     template.setProducerListener(new SendRecorder(existing));
                 }
+                installed.add("producer");
             } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                failed.add("producer");
                 // an unexpected Spring Kafka version: record nothing rather than break the application
             }
         }

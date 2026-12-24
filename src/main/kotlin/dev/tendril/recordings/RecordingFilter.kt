@@ -22,6 +22,11 @@ internal class RecordingFilter(input: String) {
         val value = token.substringAfter(':', "")
         if (value.isEmpty()) return null
         return when (token.substringBefore(':')) {
+            "direction" -> when (value) {
+                "sent" -> { r -> r.kind == RecordingKind.MESSAGE && r.sent }
+                "received" -> { r -> r.kind == RecordingKind.MESSAGE && !r.sent }
+                else -> null
+            }
             "method" -> { r -> r.method.equals(value, ignoreCase = true) }
             "status" -> when {
                 value in statusGroups -> { r -> r.status?.div(100) == value.first().digitToInt() }
@@ -32,6 +37,7 @@ internal class RecordingFilter(input: String) {
             "client" -> { r -> r.client?.contains(value, true) == true }
             "flow" -> value.toLongOrNull()?.takeIf { it > 0 }?.let { id -> { r -> r.flow == id } }
             "has" -> when (value) {
+                "slow-sql" -> { r -> r.sql.any { it.durationMicros >= SLOW_MS * 1000 } }
                 "sql" -> { r -> r.sql.isNotEmpty() }
                 "n+1" -> { r -> r.sql.any { it.possibleNPlusOne } }
                 "mock" -> { r -> r.mock != null }

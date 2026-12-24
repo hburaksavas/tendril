@@ -15,6 +15,22 @@ See what your Spring Boot application actually does. Trace requests, inspect SQL
 
 See [CHANGELOG.md](CHANGELOG.md) for what each release contains.
 
+## Inspect recorded traffic
+
+- In **Endpoints → Incoming**, hover a route to send a request, copy its URL, see recordings or toggle a favorite. Use **All** to switch to **Favorites** or the 20 most recently used endpoints. The latest status and duration match by method and route across recorded applications.
+- In **Recordings → Overview**, select a peak duration to open that request. Counts cover the recordings still in memory across all applications. A slow request takes at least 500 ms. The slow SQL filter measures total time per template within a request.
+- Use **Filters** to complete a partial token or save a search in the project workspace (up to 15 per tab). Avoid saving sensitive query strings. Quick links replace the current filters.
+- **SQL** initially lists the most expensive templates first. Choose **Sort by count** to see repeated queries, **Hide templates** for a compact report, or **Controller** to visit the request handler. **Timeline** shows the longest outgoing call. **Replay result** compares elapsed times as well as responses.
+
+## When Messages is empty
+
+Open **Recordings → Messages → Diagnostics**. Start the application with the current recorder and allow one heartbeat (about 15 seconds) after startup. Each connected application reports the Spring adapters installed in that process. The report includes no payloads, bean names or broker addresses.
+
+- **listener** and **batch** mean the recorder attached to a listener container factory. **producer** means it attached to a Spring KafkaTemplate or RabbitTemplate. These indicators do not confirm broker connectivity or actual traffic.
+- **no hooks** means the adapter loaded but no supported bean has been instrumented yet. **failed** means an installation step failed. Check the Spring library version and custom factories.
+- Resume paused recording, clear filters with **All**, then send or receive a new message through that application. **Sent** and **Received** filter direction. A RabbitMQ publish is recorded before broker confirmation. Kafka sends are recorded on the producer callback.
+- Direct broker clients, JMS and traffic handled only by other processes are outside these Spring adapters. The recorder does not browse broker history.
+
 ## Generate Feign client URLs
 
 Clients without a `url` get one that is read from the configuration, under a key made from their `name`. Clients with the same service name share one key; clients that have a `url` are left alone.

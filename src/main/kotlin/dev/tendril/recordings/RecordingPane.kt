@@ -1,5 +1,8 @@
 package dev.tendril.recordings
 
+import dev.tendril.ui.choice
+import dev.tendril.ui.quickMenu
+
 import dev.tendril.TendrilIcons
 import com.intellij.icons.AllIcons
 import com.intellij.notification.NotificationGroupManager
@@ -45,7 +48,6 @@ import com.intellij.openapi.fileTypes.PlainTextFileType
 import dev.tendril.http.HttpResult
 import dev.tendril.http.ParsedRequest
 import java.awt.BorderLayout
-import java.awt.FlowLayout
 import java.awt.datatransfer.StringSelection
 import java.net.URI
 import java.text.SimpleDateFormat
@@ -130,6 +132,9 @@ internal class RecordingPane(
     private val responseHeaders = Editors.viewer(project)
     private val replay = Editors.viewer(project)
     private val sql = Editors.viewer(project)
+    private var compactSql = false
+    private var byCount = false
+    private lateinit var sqlActions: dev.tendril.ui.OverflowRow
     private val pinSql = ActionLink("Set SQL baseline")
     private val clearSql = ActionLink("Clear baseline")
     private var baseline: SqlReport? = null
@@ -151,6 +156,29 @@ internal class RecordingPane(
     private lateinit var actions: dev.tendril.ui.OverflowRow
     private var requestSections: dev.tendril.ui.Sections.Stacked? = null
     private lateinit var responseSections: dev.tendril.ui.Sections.Stacked
+    private val diagnostics = javax.swing.JTextArea().apply {
+        isEditable = false
+        lineWrap = true
+        wrapStyleWord = true
+        font = com.intellij.util.ui.UIUtil.getLabelFont()
+        border = JBUI.Borders.empty(10)
+    }
+    private val diagnosticView = ScrollPaneFactory.createScrollPane(diagnostics, true)
+    private val presets = buildMap {
+        put("All", "")
+        put("Errors", "has:error")
+        if (kind == RecordingKind.MESSAGE) {
+            put("Received", "direction:received")
+            put("Sent", "direction:sent")
+        }
+        put("Slow", "min:${SLOW_MS}ms")
+        if (kind == RecordingKind.INCOMING) {
+            put("N+1?", "has:n+1")
+            put("SQL", "has:sql")
+        }
+        if (kind != RecordingKind.MESSAGE) put("Mocked", "has:mock")
+    }
+    private val quickLinks = mutableMapOf<String, ActionLink>()
     private val notices = JPanel(BorderLayout(JBUI.scale(8), 0))
 
     init {
@@ -158,6 +186,16 @@ internal class RecordingPane(
         list.cellRenderer = if (kind == RecordingKind.MESSAGE) renderer else httpRenderer
         updateRowHeight()
         updateEmptyText()
+        val editor = pathSearch.textEditor
+        editor.inputMap.put(javax.swing.KeyStroke.getKeyStroke("ctrl SPACE"), "completeFilter")
+        editor.actionMap.put("completeFilter", object : javax.swing.AbstractAction() {
+            override fun actionPerformed(e: java.awt.event.ActionEvent) {
+                javax.swing.JPopupMenu().apply {
+                    filterMenu(this)
+                    show(editor, 0, editor.height)
+                }
+            }
+        })
         pathSearch.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) = refreshList()
         })
@@ -168,6 +206,8 @@ internal class RecordingPane(
             details.add("Routing", request)
             responseSections = dev.tendril.ui.Sections.stacked("$sections.message", "Headers", responseHeaders, "Payload", response)
             details.add("Message", responseSections)
+            details.add("Diagnostics", diagnosticView)
+            details.select(diagnosticView)
         } else {
             requestSections = dev.tendril.ui.Sections.stacked("$sections.request", "Headers", requestHeaders, "Body", request)
             responseSections = dev.tendril.ui.Sections.stacked("$sections.response", "Headers", responseHeaders, "Body", response)
@@ -192,11 +232,27 @@ internal class RecordingPane(
                 baseline = null
                 showSql(list.selectedValue)
             }
+            val compact = ActionLink("Hide templates").apply {
+                addActionListener {
+                    compactSql = !compactSql
+                    text = if (compactSql) "Show templates" else "Hide templates"
+                    showSql(list.selectedValue)
+                }
+            }
+            val sort = ActionLink("Sort by count").apply {
+                addActionListener {
+                    byCount = !byCount
+                    text = if (byCount) "Sort by time" else "Sort by count"
+                    showSql(list.selectedValue)
+                }
+            }
+            sqlActions = dev.tendril.ui.OverflowRow(listOf(pinSql, clearSql, sort, compact,
+                ActionLink("Controller") { navigateToController(parent) })).apply {
+                border = JBUI.Borders.empty(4, 8)
+                setShown(clearSql, false)
+            }
             details.add("SQL", JPanel(BorderLayout()).apply {
-                add(JPanel(FlowLayout(FlowLayout.LEADING)).apply {
-                    add(pinSql)
-                    add(clearSql)
-                }, BorderLayout.NORTH)
+                add(sqlActions, BorderLayout.NORTH)
                 add(sql, BorderLayout.CENTER)
             })
         }
@@ -248,9 +304,13 @@ internal class RecordingPane(
                 border = JBUI.Borders.empty(4, 8)
                 // the same row in every tab: the filter, Errors Only and the clear button
                 add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                    add(quickMenu("Filters") { filterMenu(this) }, BorderLayout.WEST)
                     add(pathSearch, BorderLayout.CENTER)
                     add(clear, BorderLayout.EAST)
                 }, BorderLayout.NORTH)
+                add(dev.tendril.ui.OverflowRow(presets.map { (label, token) ->
+                    ActionLink(label) { openFilter(token) }.also { quickLinks[token] = it }
+                }), BorderLayout.CENTER)
                 add(notices.apply {
                     isVisible = false
                     add(clearRoute, BorderLayout.CENTER)
@@ -269,7 +329,39 @@ internal class RecordingPane(
         select()
     }
 
+    private fun messageDiagnostics() {
+        val apps = RecordingStore.getInstance(project).connectedApps()
+        val info = buildString {
+            appendLine("Message recording")
+            if (apps.isEmpty()) appendLine("No application connected. Start the application with the Tendril recorder.")
+            for (app in apps) {
+                appendLine()
+                appendLine(app.label + if (app.recording == false) " · Paused" else "")
+                appendLine(when (app.messageHooks) {
+                    null -> "Waiting for adapter details. If this persists, update the recorder and restart the application."
+                    "" -> "No Spring Kafka or RabbitMQ recorder detected."
+                    else -> app.messageHooks
+                })
+                app.delivery?.let { appendLine(it) }
+            }
+            appendLine()
+            appendLine("Listener and batch indicate instrumented Spring listener factories. Producer indicates a KafkaTemplate or RabbitTemplate.")
+            appendLine()
+            append("Only messages handled by this application while recording are shown. Direct broker clients and earlier messages are not captured.")
+        }
+        if (diagnostics.text != info) {
+            diagnostics.text = info
+            diagnostics.caretPosition = 0
+            updateEmptyText()
+        }
+    }
+
     fun show(recordings: List<Recording>) {
+        if (kind == RecordingKind.MESSAGE) {
+            messageDiagnostics()
+            if (recordings.isEmpty() && stored.isNotEmpty()) details.select(diagnosticView)
+            if (recordings.isNotEmpty() && stored.isEmpty()) details.select(request)
+        }
         // The window refreshes on a timer; rebuilding identical content would reset what the user is reading.
         if (recordings.size == stored.size && recordings.indices.all { recordings[it] === stored[it] }) return
         if (recordings.isEmpty()) baseline = null
@@ -288,7 +380,44 @@ internal class RecordingPane(
         }
         replayResults.keys.retainAll(kept.toSet())
         shown = kept
+        presets.forEach { (label, token) ->
+            val count = if (token.isEmpty()) shown.size else shown.count(RecordingFilter(token)::matches)
+            quickLinks[token]?.text = "$label $count"
+        }
         refreshList(arrived = true)
+    }
+
+    fun openFilter(filter: String, item: Recording? = null) {
+        errorsOnly = false
+        pathSearch.text = filter
+        setRoute(null)
+        if (item != null && item in shown) list.setSelectedValue(item, true)
+    }
+
+    private fun filterMenu(menu: javax.swing.JPopupMenu) = with(menu) {
+        val props = com.intellij.ide.util.PropertiesComponent.getInstance(project)
+        val key = "tendril.filters.$kind"
+        val saved = props.getList(key).orEmpty()
+        val input = pathSearch.text.trim()
+        if (input.isNotEmpty()) {
+            if (input in saved) choice("Remove saved filter") { props.setList(key, saved - input) }
+            else choice("Save current filter") { props.setList(key, (listOf(input) + saved).take(15)) }
+        }
+        saved.forEach { choice(it) { openFilter(it) } }
+        if (componentCount > 0) addSeparator()
+        val tokens = presets.values.filter { it.isNotEmpty() } + when (kind) {
+            RecordingKind.MESSAGE -> listOf("min:100ms")
+            else -> listOf("method:GET", "method:POST", "status:4xx", "status:5xx", "flow:") +
+                if (kind == RecordingKind.INCOMING) listOf("handler:", "has:slow-sql") else listOf("client:")
+        }
+        val prefix = input.substringAfterLast(' ')
+        val matches = tokens.filter { it.startsWith(prefix, true) && it != prefix }
+        for (token in matches.ifEmpty { tokens }) choice(token) {
+            val base = if (matches.isEmpty()) input else input.removeSuffix(prefix)
+            pathSearch.text = (base.trimEnd() + " " + token).trim()
+            pathSearch.textEditor.requestFocusInWindow()
+            pathSearch.textEditor.caretPosition = pathSearch.text.length
+        }
     }
 
     fun showRoute(endpoint: Endpoint) {
@@ -387,16 +516,19 @@ internal class RecordingPane(
                     errorsOnly = false
                     setRoute(null)
                 }
+        } else if (kind == RecordingKind.MESSAGE && RecordingStore.getInstance(project).connectedApps().isNotEmpty()) {
+            list.emptyText.setText("No messages captured")
+                .appendLine("Check diagnostics", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) { details.select(diagnosticView) }
         } else {
             list.emptyText.setText("Nothing recorded yet").appendLine(emptyHint())
-                .appendLine("Add the recorder to a run configuration", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) { onSetup() }
+                .appendLine("Set up recorder", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) { onSetup() }
         }
     }
 
     private fun emptyHint() = when (kind) {
-        RecordingKind.INCOMING -> "Requests the application serves appear here, with their responses."
-        RecordingKind.OUTGOING -> "Calls made by Feign clients appear here."
-        RecordingKind.MESSAGE -> "Messages received by @RabbitListener and @KafkaListener, and sent with RabbitTemplate and KafkaTemplate, appear here."
+        RecordingKind.INCOMING -> "Send a request to the app."
+        RecordingKind.OUTGOING -> "Make a Feign call."
+        RecordingKind.MESSAGE -> "Send a Kafka or Rabbit message."
     }
 
     private fun select() {
@@ -477,9 +609,6 @@ internal class RecordingPane(
             showTimeline(r)
             val queries = r?.sql.orEmpty()
             val count = queries.sumOf { it.count }
-            val suspects = queries.count { it.possibleNPlusOne }
-            queryInfo.text = if (count == 0L) "" else "$count SQL executions · ${queries.sumOf { it.durationMicros } / 1000.0} ms" +
-                if (suspects > 0) " · Possible N+1 ($suspects templates) — see SQL" else ""
             details.setTitle(4, if (count > 0) "SQL ($count)" else "SQL")
             showSql(r)
         }
@@ -491,10 +620,10 @@ internal class RecordingPane(
 
     private fun showSql(r: Recording?) {
         pinSql.isEnabled = !r?.sql.isNullOrEmpty()
-        clearSql.isVisible = baseline != null
+        sqlActions.setShown(clearSql, baseline != null)
         val text = when {
             r == null -> ""
-            r.sql.isNotEmpty() -> sqlReport(r).render(baseline)
+            r.sql.isNotEmpty() -> sqlReport(r).render(baseline, compactSql, byCount)
             !RecorderSettings.getInstance().recordSql -> "SQL recording is switched off (Settings | Tools | Tendril | Recorder)."
             else -> "No SQL was recorded for this request."
         }
@@ -503,9 +632,19 @@ internal class RecordingPane(
 
     private fun showTimeline(r: Recording?) {
         if (kind != RecordingKind.INCOMING) return
+        val queries = r?.sql.orEmpty()
+        val count = queries.sumOf { it.count }
+        val suspects = queries.count { it.possibleNPlusOne }
+        val store = RecordingStore.getInstance(project)
+        val outgoing = store.snapshot(RecordingKind.OUTGOING)
+        val calls = if (r == null) emptyList() else outgoing.filter { r.made(it) }
+        queryInfo.text = if (r == null) "" else "${r.durationMs} ms · ${calls.size} calls" +
+            (calls.maxByOrNull { it.durationMs }?.let { " · longest call ${it.durationMs} ms" } ?: "") +
+            if (count == 0L) "" else " · " + "$count SQL executions · ${queries.sumOf { it.durationMicros } / 1000.0} ms" +
+            if (suspects > 0) " · Possible N+1 ($suspects templates) — see SQL" else ""
+        queryInfo.toolTipText = queryInfo.text
         timeline.show(r?.let {
-            val store = RecordingStore.getInstance(project)
-            Waterfall.build(it, store.snapshot(RecordingKind.OUTGOING), store.snapshot(RecordingKind.INCOMING),
+            Waterfall.build(it, outgoing, store.snapshot(RecordingKind.INCOMING),
                 store.connectedApps().associate { app -> app.id to app.name })
         }.orEmpty())
     }
@@ -764,6 +903,8 @@ internal object RecordingText {
             },
         )
         append("${now.status} ${HttpExecutor.reason(now.status)}   ${now.millis} ms\n")
+        val delta = now.millis - recorded.durationMs
+        appendLine("Recorded ${recorded.durationMs} ms · Replay ${now.millis} ms · Change ${if (delta > 0) "+" else ""}$delta ms")
         if (diff != null && !diff.same) append(diff.summary())
         hidden(recorded)?.let { append(it).append('\n') }
         append('\n')

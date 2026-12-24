@@ -21,7 +21,7 @@ import java.util.Map;
  * after conversion: the bytes that go to the broker). The recorder is added to the advice chain of every listener
  * container factory, next to whatever advice the application configured (retry, for example).
  */
-final class RabbitRecording implements BeanPostProcessor {
+final class RabbitRecording extends MessageHooks implements BeanPostProcessor {
 
     private static final MethodInterceptor RECORDER = invocation -> {
         long startedAt = System.currentTimeMillis();
@@ -61,7 +61,9 @@ final class RabbitRecording implements BeanPostProcessor {
                     merged.add(RECORDER);
                 }
                 factory.setAdviceChain(merged.toArray(new Advice[0]));
+                installed.add("listener");
             } catch (ReflectiveOperationException | RuntimeException ignored) {
+                failed.add("listener");
                 // an unexpected Spring AMQP version: record nothing rather than break the application
             }
         }
@@ -91,7 +93,9 @@ final class RabbitRecording implements BeanPostProcessor {
         if (bean instanceof RabbitTemplate template) {
             try {
                 template.addBeforePublishPostProcessors(PUBLISHED);
+                installed.add("producer");
             } catch (RuntimeException | LinkageError ignored) {
+                failed.add("producer");
                 // an unexpected Spring AMQP version: record nothing rather than break the application
             }
         }

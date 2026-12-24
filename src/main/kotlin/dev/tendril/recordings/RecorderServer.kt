@@ -149,7 +149,7 @@ class RecorderServer : Disposable {
                         // a recorder that knows mocks reports the version it holds ("" for none)
                         val recording = json.get("recording")?.takeIf { it.isJsonPrimitive }?.asBoolean
                         val app = store.hello(id, text("name"), control, number("httpPort")?.toInt(), number("pid"), text("mocks"), recording,
-                            number("lost")?.let { "Queue ${number("queued") ?: 0}/500 · Lost $it" })
+                            number("lost")?.let { "Queue ${number("queued") ?: 0}/500 · Lost $it" }, text("messageHooks"))
                         if (!known) LOG.info("Recorder: ${app.label} connected (pid ${app.pid}, control port $control)")
                         dev.tendril.mocks.MockStore.getInstance(store.project).onHello(app)
                         RecordingSwitch.getInstance(store.project).onHello(app)
@@ -281,7 +281,7 @@ object RecorderAgent {
         val target = Path.of(System.getProperty("user.home"), ".tendril", "tendril-recorder.jar")
         val bytes = RecorderAgent::class.java.getResourceAsStream(RESOURCE)?.use { it.readAllBytes() }
             ?: error("The recorder jar is missing from the plugin")
-        if (!Files.exists(target) || Files.size(target) != bytes.size.toLong()) {
+        if (!Files.exists(target) || !Files.readAllBytes(target).contentEquals(bytes)) {
             Files.createDirectories(target.parent)
             val temp = Files.createTempFile(target.parent, "recorder", ".jar")
             Files.write(temp, bytes)

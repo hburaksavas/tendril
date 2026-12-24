@@ -217,33 +217,35 @@ class UiPreviewTest : SpringTestCase() {
         UiSnapshot.save(response, "response-section", 820, 380)
 
         val incomingPane = RecordingPane(project, RecordingKind.INCOMING)
-        incomingPane.show(
-            listOf(
-                rec(
-                    "kind" to "http_in", "time" to 1795214823047L, "durationMs" to 51, "method" to "GET",
-                    "url" to "http://localhost:8081/playground/api/demo/stock/sku-9", "status" to 200,
-                    "headers" to listOf("accept" to "*/*", "authorization" to "***"),
-                    "responseHeaders" to listOf("Content-Type" to "application/json"),
-                    "responseBody" to "{\"sku\":\"sku-9\",\"quantity\":42}", "handler" to "FeignDemoController.stock",
-                ),
-                rec(
-                    "kind" to "http_in", "time" to 1795214823137L, "durationMs" to 76, "method" to "POST",
-                    "url" to "http://localhost:8081/playground/api/brands", "status" to 201,
-                    "headers" to listOf("content-type" to "application/json"),
-                    "body" to "{\"name\":\"Acme\",\"password\":\"***\"}", "responseBody" to "{\"id\":1}",
-                    "handler" to "BrandController.create",
-                ),
-                rec(
-                    "kind" to "http_in", "time" to 1795214823500L, "durationMs" to 9, "method" to "GET",
-                    "url" to "http://localhost:8081/playground/api/brands/99", "status" to 404,
-                    "responseBody" to "{\"error\":\"not found\"}", "handler" to "BrandController.get",
-                ),
-                rec(
-                    "kind" to "http_in", "time" to 1795214824000L, "durationMs" to 310, "method" to "DELETE",
-                    "url" to "http://localhost:8081/playground/api/brands/1", "status" to 500,
-                ),
+        val samples = listOf(
+            rec(
+                "kind" to "http_in", "time" to 1795214823047L, "durationMs" to 51, "method" to "GET",
+                "url" to "http://localhost:8081/playground/api/demo/stock/sku-9", "status" to 200,
+                "headers" to listOf("accept" to "*/*", "authorization" to "***"),
+                "responseHeaders" to listOf("Content-Type" to "application/json"),
+                "responseBody" to "{\"sku\":\"sku-9\",\"quantity\":42}", "handler" to "FeignDemoController.stock",
+            ),
+            rec(
+                "kind" to "http_in", "time" to 1795214823137L, "durationMs" to 76, "method" to "POST",
+                "url" to "http://localhost:8081/playground/api/brands", "status" to 201,
+                "headers" to listOf("content-type" to "application/json"),
+                "body" to "{\"name\":\"Acme\",\"password\":\"***\"}", "responseBody" to "{\"id\":1}",
+                "handler" to "BrandController.create",
+            ),
+            rec(
+                "kind" to "http_in", "time" to 1795214823500L, "durationMs" to 9, "method" to "GET",
+                "url" to "http://localhost:8081/playground/api/brands/99", "status" to 404,
+                "responseBody" to "{\"error\":\"not found\"}", "handler" to "BrandController.get",
+            ),
+            rec(
+                "kind" to "http_in", "time" to 1795214824000L, "durationMs" to 610, "method" to "DELETE",
+                "url" to "http://localhost:8081/playground/api/brands/1", "status" to 500,
             ),
         )
+        incomingPane.show(samples)
+        val overview = dev.tendril.recordings.RecordingOverview { _, _, _ -> }
+        overview.update(mapOf(RecordingKind.INCOMING to samples))
+        UiSnapshot.save(overview, "recordings-overview", 650, 400)
         UiSnapshot.save(incomingPane, "recordings-incoming", 900, 380)
 
         UiSnapshot.save(incomingPane, "recordings-incoming-narrow", 650, 380)

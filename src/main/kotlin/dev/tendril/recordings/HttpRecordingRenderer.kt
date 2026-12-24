@@ -26,6 +26,8 @@ internal class HttpRecordingRenderer : JPanel(null), ListCellRenderer<Recording>
     private val origin = JLabel()
     private val time = JLabel()
     private val duration = JLabel("", SwingConstants.RIGHT)
+    private var statusText = ""
+    private var fullResult = ""
     private var routeText = ""
     private var available = 0
     private val gap get() = JBUI.scale(8)
@@ -54,7 +56,12 @@ internal class HttpRecordingRenderer : JPanel(null), ListCellRenderer<Recording>
         origin.text = originOf(value)
         method.text = value.method ?: "GET"
         result.text = listOfNotNull(value.status?.toString() ?: value.error?.let { "Failed" },
-            value.mock?.let { "mocked" }).joinToString(" · ")
+            value.mock?.let { "mocked" },
+            value.sql.takeIf { it.isNotEmpty() }?.let { rows ->
+                "${rows.sumOf { it.count }} SQL" + if (rows.any { it.possibleNPlusOne }) " · N+1?" else ""
+            }).joinToString(" · ")
+        fullResult = result.text
+        statusText = fullResult.substringBefore(" · ")
         time.text = RecordingText.TIME.format(Date(value.time))
         duration.text = "${value.durationMs} ms"
         background = if (isSelected) list.selectionBackground else list.background
@@ -66,10 +73,10 @@ internal class HttpRecordingRenderer : JPanel(null), ListCellRenderer<Recording>
         result.foreground = if (isSelected) foreground else Palette.status(value.status)
         origin.foreground = if (isSelected) foreground else Palette.MUTED
         time.foreground = if (isSelected) foreground else Palette.MUTED
-        duration.foreground = foreground
+        duration.foreground = if (!isSelected && value.durationMs >= SLOW_MS) Palette.REDIRECT else foreground
         available = list.fixedCellWidth.takeIf { it > 0 } ?: list.width
         // the whole address first: the row shortens it
-        toolTipText = listOf("${method.text} ${value.url.orEmpty()}", origin.text, time.text, duration.text)
+        toolTipText = listOf("${method.text} ${value.url.orEmpty()}", origin.text, time.text, duration.text, fullResult)
             .filter { it.isNotBlank() }.joinToString(" · ")
         getAccessibleContext().accessibleName =
             listOf(method.text, routeText, result.text, origin.text, time.text, duration.text).joinToString(" ")
@@ -94,6 +101,8 @@ internal class HttpRecordingRenderer : JPanel(null), ListCellRenderer<Recording>
         val metrics = route.getFontMetrics(route.font)
         // the same minimum in every row, so that every row keeps the same columns and they line up
         val routeMin = JBUI.scale(140)
+        result.text = fullResult
+        if (width - routeX - result.preferredSize.width < JBUI.scale(90)) result.text = statusText
         val resultWidth = maxOf(result.preferredSize.width, result.getFontMetrics(result.font).stringWidth("000"))
 
         // the optional columns, the most useful first; each stays only while the route keeps its minimum width
