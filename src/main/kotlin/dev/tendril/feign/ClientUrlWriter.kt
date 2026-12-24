@@ -37,7 +37,10 @@ internal class UrlOutcome(
     val config: List<ConfigChange>,
     val clients: List<ClientChange>,
     val error: String? = null,
-)
+) {
+    /** A stand-in was written that the user has to replace. */
+    val isDummy: Boolean get() = choice.key.dummy && choice.address == choice.key.address
+}
 
 /** Writes the chosen keys into the config files and the `url` attributes into the clients. */
 internal object ClientUrlWriter {
@@ -59,9 +62,10 @@ internal object ClientUrlWriter {
         return outcomes
     }
 
-    private fun writes(choice: UrlChoice): List<ConfigChange> =
-        choice.key.missing.map { ConfigChange(it, choice.address) } +
-            choice.key.overrides.filter { it.second != choice.address }.map { ConfigChange(it.first, it.second) }
+    private fun writes(choice: UrlChoice): List<ConfigChange> {
+        val own = choice.key.overrides.filter { it.second != choice.address }.map { ConfigChange(it.first, it.second) }
+        return choice.key.missing.filter { spot -> own.none { it.spot == spot } }.map { ConfigChange(it, choice.address) } + own
+    }
 
     private fun applyOne(project: Project, choice: UrlChoice): UrlOutcome {
         val config = writes(choice)
@@ -72,7 +76,6 @@ internal object ClientUrlWriter {
         }
         config.forEach { ConfigInsertion.write(project, it.spot, choice.key.key, it.value) }
         val changes = choice.group.clients.mapNotNull { client ->
-            if (ClientUrlKeys.placeholderKey(client.rawUrl) == choice.key.key) return@mapNotNull null
             val cls = client.cls.element ?: return@mapNotNull null
             val after = "\${${choice.key.key}}"
             setUrl(project, cls, after)
@@ -115,7 +118,7 @@ internal object ClientUrlWriter {
 /** Adds one key to one section of a YAML or properties file, next to its relatives and without touching the rest. */
 internal object ConfigInsertion {
     sealed interface Place
-    class Blocked(val reason: String) : Place
+    class Blocked(val reason: String, val hasValue: Boolean = false) : Place
 
     /** Insert at [offset]; `text(value)` is what to insert. */
     private class At(val document: Document, val offset: Int, val end: Int = offset, val text: (String) -> String) : Place
@@ -160,7 +163,14 @@ internal object ConfigInsertion {
             val newLine = if (end == 0 || document.text[end - 1] == '\n') "" else "\n"
             return At(document, end) { newLine + nested(segments, 0, it) + "\n" }
         }
-        return if (top is YAMLMapping) inMapping(top, document, segments) else Blocked("the file does not hold keys")
+        if (top !is YAMLMapping) return Blocked("the file does not hold keys")
+        val place = inMapping(top, document, segments)
+        if (place !is Blocked || place.hasValue) return place
+        // a value is in the way: Spring reads the whole key on one line just as well
+        val last = top.keyValues.lastOrNull()
+        if (last == null || top.text.startsWith("{")) return place
+        val indent = " ".repeat(column(document, last.textRange.startOffset))
+        return At(document, lineEnd(document, contentEnd(document, last.textRange.endOffset))) { "\n$indent$key: ${scalar(it)}" }
     }
 
     /** The place for [segments] below [mapping]: inside the entry that shares the longest path, else after its last entry. */
@@ -174,7 +184,7 @@ internal object ConfigInsertion {
         for ((kv, rest) in related.sortedBy { it.second.size }) {
             val value = kv.value
             val place = when {
-                rest.isEmpty() -> if (value == null || value is YAMLScalar && value.textValue.isBlank()) fill(kv, document) else Blocked("${kv.keyText} has a value already")
+                rest.isEmpty() -> if (value == null || value is YAMLScalar && value.textValue.isBlank()) fill(kv, document) else Blocked("${kv.keyText} has a value already", hasValue = true)
                 value is YAMLMapping -> inMapping(value, document, rest)
                 value == null -> {
                     val indent = column(document, kv.textRange.startOffset) + 2

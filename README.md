@@ -17,10 +17,10 @@ See [CHANGELOG.md](CHANGELOG.md) for what each release contains.
 
 ## Generate Feign client URLs
 
-Clients that only have a `name` can get a `url` that is read from the configuration. Clients with the same service name share one key.
+Clients without a `url` get one that is read from the configuration, under a key made from their `name`. Clients with the same service name share one key; clients that have a `url` are left alone.
 
 1. In **Endpoints**, open the Feign clients and choose **More → Generate Client URLs…**. Right-click a client, or press Alt+Enter on its `@FeignClient`, to do it for one service only.
-2. Check the key and address of each service. Type missing addresses, or fill them from a pattern such as `http://gateway/{name}`. Rows without an address cannot be selected, and guessed addresses are not selected for you.
+2. Check the key and address of each service. Where no address is known, a dummy such as `http://replace-with-original-url/cash-credit` is filled in: replace it here, fill all of them from a pattern such as `http://gateway/{name}`, or search the configuration for `replace-with-original-url` later.
 3. **Apply** changes the clients and the configuration files together; one undo takes both back. The result is in `tendril-feign-report.yml` in the project folder.
 
 | `name` in the client | Generated `url` |
@@ -28,7 +28,7 @@ Clients that only have a `name` can get a `url` that is read from the configurat
 | `${feign.client.cash-credit.name}` | `${feign.client.cash-credit.url}` |
 | `DOMAIN.SUBDOMAIN.cash-credit` | `${feign.client.domain.subdomain.cash-credit.url}` |
 
-Clients of one name that have different urls today are reported as a conflict and left alone. A client with a `url` calls that address directly, without service discovery or load balancing. An `application.yml` in the test resources replaces the main one in tests, so it needs the key too.
+A client with a `url` calls that address directly, without service discovery or load balancing. An `application.yml` in the test resources replaces the main one in tests, so it needs the key too.
 
 ## Check Feign contracts
 

@@ -2,6 +2,12 @@
 
 All notable changes to Tendril. The section of the version being built becomes the "What's New" text of the plugin.
 
+## [0.23.1]
+### Feign clients
+- Generate Client URLs only touches clients without a `url`. Clients of the same name with different urls are no longer a conflict.
+- When no address is known, the configuration gets a dummy such as `http://replace-with-original-url/cash-credit` to replace, and the row is selected.
+- It also works when the name is not in the configuration files, when there are only profile files or a `bootstrap.yml`, and when another value is in the way of the key.
+
 ## [0.23.0]
 ### Feign clients
 - Feign methods are compared with the endpoint they call, and what does not fit is marked in the code: a path or verb the service does not have, a missing context path, parameters or a body one side needs and the other does not send, request fields the service drops, response fields that never arrive, enum constants the client cannot read, and types that do not match.

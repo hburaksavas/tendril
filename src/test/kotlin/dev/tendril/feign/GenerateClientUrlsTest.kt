@@ -18,7 +18,7 @@ class GenerateClientUrlsTest : SpringTestCase() {
 
     private fun apply(address: String? = null): List<UrlOutcome> {
         val table = ClientUrlTable(plan().groups)
-        address?.let { table.fillEmpty(it) }
+        address?.let { table.fillDummies(it) }
         assertNull(table.problem(), table.problem())
         return ClientUrlWriter.apply(project, table.choices())!!
     }
@@ -56,7 +56,7 @@ class GenerateClientUrlsTest : SpringTestCase() {
         assertEquals(2, outcomes.single().clients.size)
         // a second run has nothing left to do
         assertEmpty(plan().groups)
-        assertEquals(1, plan().done.size)
+        assertEquals(2, plan().withUrl)
     }
 
     fun `test the url goes beside a name that the config holds, and a literal name joins it`() {
@@ -86,14 +86,22 @@ class GenerateClientUrlsTest : SpringTestCase() {
         assertEquals("feign.client.credit.cash.url", plan().groups.single().keys.single().key)
     }
 
-    fun `test a scalar in the way leaves config and client alone`() {
+    fun `test a scalar in the way puts the key on one line`() {
         val a = client("AClient", "name = \"cash\"")
-        val config = yaml("application.yml", "feign:\n  client:\n    cash: something\n")
+        val config = yaml("application.yml", "feign:\n  client:\n    cash: something\nserver:\n  port: 1\n")
+        assertNull(apply("http://cash").single().error)
+        assertEquals("feign:\n  client:\n    cash: something\nserver:\n  port: 1\nfeign.client.cash.url: http://cash", config.text.trimEnd())
+        assertTrue("url = \"\${feign.client.cash.url}\"" in annotation(a))
+    }
+
+    fun `test a file that cannot take the key leaves config and client alone`() {
+        val a = client("AClient", "name = \"cash\"")
+        val config = yaml("application.yml", "{a: 1}\n")
         val before = a.text to config.text
-        val outcome = apply("http://cash").single()
+        val outcome = apply().single()
         assertNotNull(outcome.error)
         assertEquals(before, a.text to config.text)
-        assertTrue("conflicts: 1" in ClientUrlReport.text(null, listOf(outcome), emptyList(), emptyList(), emptyList()))
+        assertTrue("conflicts: 1" in ClientUrlReport.text(null, listOf(outcome), emptyList(), emptyList(), 0))
     }
 
     fun `test an address that is in the config is kept`() {
@@ -154,49 +162,80 @@ class GenerateClientUrlsTest : SpringTestCase() {
         )
     }
 
-    fun `test different urls of one name are a conflict and equal ones are shared`() {
-        client("AClient", "name = \"x\", url = \"http://one\"")
-        client("BClient", "name = \"x\", url = \"http://two\"")
-        val c = client("CClient", "name = \"y\", url = \"http://y\"")
-        val d = client("DClient", "name = \"y\"")
+    fun `test clients with a url are left alone and do not get in the way`() {
+        val a = client("AClient", "name = \"x\", url = \"http://one\"")
+        val b = client("BClient", "name = \"x\", url = \"http://two\"")
+        val c = client("CClient", "name = \"x\"")
+        val d = client("DClient", "name = \"y\", url = \"http://y\"")
+        val e = client("EClient", "name = \"y\"")
+        val before = listOf(a, b, d).map { it.text }
         val config = yaml("application.yml", "a: 1\n")
-        val groups = plan().groups
-        assertEquals(listOf("http://one", "http://two"), groups.single { it.name == "x" }.conflictingUrls)
         apply()
-        assertEquals("@FeignClient(name = \"y\", url = \"\${feign.client.y.url}\")", annotation(c))
-        assertEquals("@FeignClient(name = \"y\", url = \"\${feign.client.y.url}\")", annotation(d))
+        assertEquals(before, listOf(a, b, d).map { it.text })
+        assertEquals("@FeignClient(name = \"x\", url = \"\${feign.client.x.url}\")", annotation(c))
+        assertEquals("@FeignClient(name = \"y\", url = \"\${feign.client.y.url}\")", annotation(e))
+        assertTrue(config.text, "url: http://replace-with-original-url/x" in config.text)
         assertTrue(config.text, "url: http://y" in config.text)
-        assertFalse(config.text, "http://one" in config.text)
     }
 
-    fun `test two names that give one key are a conflict`() {
+    fun `test two names that give one key share it`() {
         client("AClient", "name = \"cash_credit\"")
         client("BClient", "name = \"CASH-CREDIT\"")
         yaml("application.yml", "a: 1\n")
-        assertTrue(plan().groups.all { it.blocked != null })
-        assertEquals(2, plan().groups.size)
+        val group = plan().groups.single()
+        assertNull(group.blocked)
+        assertEquals(2, group.clients.size)
     }
 
-    fun `test rows without a sure address are not selected`() {
-        client("AClient", "name = \"cash\"")
+    fun `test an unknown or guessed address becomes a dummy and is selected`() {
+        client("AClient", "name = \"CREDIT.cash\"")
         client("BClient", "name = \"ledger\"")
-        yaml("application.yml", "docs:\n  ledger-page: http://wiki/ledger\n")
+        val config = yaml("application.yml", "docs:\n  ledger-page: http://wiki/ledger\n")
         val table = ClientUrlTable(plan().groups)
+        assertTrue(table.rows.all { it.selected && it.isDummy })
+        table.setValueAt("http://real", 1, ClientUrlTable.ADDRESS)
+        assertFalse(table.rows[1].isDummy)
+        table.fillDummies("http://gw/{service}")
+        assertEquals(listOf("http://gw/cash", "http://real"), table.rows.map { it.address })
+        assertTrue(apply().all { it.isDummy })
+        assertTrue(config.text, "url: http://replace-with-original-url/cash" in config.text)
+        assertTrue(config.text, "url: http://replace-with-original-url/ledger" in config.text)
+    }
+
+    fun `test a name that is not in the config files, or reserved, still gives a key`() {
+        val a = client("AClient", "name = \"\${services.cash}\"")
+        val b = client("BClient", "name = \"config\"")
+        yaml("application.yml", "a: 1\n")
+        apply()
+        assertTrue(annotation(a), "url = \"\${feign.client.services.cash.url}\"" in annotation(a))
+        assertTrue(annotation(b), "url = \"\${feign.client.config-service.url}\"" in annotation(b))
+    }
+
+    fun `test without a default config every profile gets the key`() {
+        client("AClient", "name = \"cash\"")
+        val dev = yaml("application-dev.yml", "services:\n  cash:\n    url: http://dev\n")
+        val prod = yaml("application-prod.yml", "a: 1\n")
+        apply()
+        assertTrue(dev.text, "url: http://dev" in dev.text.substringAfter("feign:", ""))
+        assertTrue(prod.text, "url: http://replace-with-original-url/cash" in prod.text)
+    }
+
+    fun `test bootstrap is used when there is no application file`() {
+        client("AClient", "name = \"cash\"")
+        val config = yaml("bootstrap.yml", "a: 1\n")
+        apply()
+        assertTrue(config.text, "url: http://replace-with-original-url/cash" in config.text)
+    }
+
+    fun `test a client without any config is offered but not selected, one without a name is blocked`() {
+        val a = client("AClient", "name = \"cash\"")
+        client("BClient", "contextId = \"only\"")
+        val table = ClientUrlTable(plan().groups)
+        assertEquals("the client has no name", table.rows.single { it.group.name != "cash" }.group.blocked)
         assertTrue(table.rows.none { it.selected })
         table.setValueAt(true, 0, ClientUrlTable.SELECTED)
-        assertFalse(table.rows[0].selected) // no address
-        assertNotNull(table.problem())
-        table.setValueAt("http://cash", 0, ClientUrlTable.ADDRESS)
-        assertTrue(table.rows[0].selected)
-        assertNull(table.problem())
-    }
-
-    fun `test a client without application config, or without a name, is blocked`() {
-        client("AClient", "name = \"cash\"")
-        assertNotNull(plan().groups.single().blocked)
-        yaml("application.yml", "a: 1\n")
-        client("BClient", "contextId = \"only\"")
-        assertEquals("the client has no name", plan().groups.single { it.name != "cash" }.blocked)
+        ClientUrlWriter.apply(project, table.choices())
+        assertTrue(annotation(a), "url = \"\${feign.client.cash.url}\"" in annotation(a))
     }
 
     fun `test Kotlin clients`() {
@@ -209,7 +248,7 @@ class GenerateClientUrlsTest : SpringTestCase() {
         apply("http://{name}")
         assertTrue(a.text, "@FeignClient(\"cash\", url = \"\\\${feign.client.cash.url}\")" in a.text)
         assertTrue(a.text, "url = \"\\\${feign.client.k.url}\"" in a.text)
-        assertTrue(a.text, "@FeignClient(name = \"old\", url = \"\\\${feign.client.old.url}\")" in a.text)
+        assertTrue(a.text, "@FeignClient(name = \"old\", url = \"http://old\")" in a.text)
         PsiTestUtil.checkErrorElements(a)
         assertEmpty(plan().groups)
     }
@@ -232,20 +271,21 @@ class GenerateClientUrlsTest : SpringTestCase() {
     }
 
     fun `test the report is YAML, names what was done and hides credentials`() {
-        client("AClient", "name = \"cash\", url = \"http://user:secret@cash\"")
-        client("BClient", "name = \"x\", url = \"http://one\"")
-        client("CClient", "name = \"x\", url = \"http://two\"")
+        client("AClient", "name = \"cash\"")
+        client("BClient", "name = \"cash\", url = \"http://user:secret@cash\"")
+        client("CClient", "contextId = \"x\"")
         client("DClient", "name = \"none\"")
         yaml("application.yml", "a: 1\n")
-        val groups = plan().groups
-        val table = ClientUrlTable(groups)
+        val plan = plan()
+        val table = ClientUrlTable(plan.groups)
+        table.setValueAt(false, table.rows.indexOfFirst { it.group.name == "none" }, ClientUrlTable.SELECTED)
         val outcomes = ClientUrlWriter.apply(project, table.choices())!!
-        val text = ClientUrlReport.text(null, outcomes, table.skipped(), groups.filter { it.blocked != null }, emptyList())
+        val text = ClientUrlReport.text(null, outcomes, table.skipped(), plan.groups.filter { it.blocked != null }, plan.withUrl)
         assertFalse(text, "secret" in text)
-        assertTrue(text, "before: \"http://***@cash\"" in text)
+        assertTrue(text, "address: \"http://***@cash\"" in text)
         assertTrue(text, "property: \"feign.client.cash.url\"" in text)
-        assertTrue(text, "urls: [\"http://one\", \"http://two\"]" in text)
-        assertTrue(text, "changed-clients: 1" in text && "skipped: 1" in text)
+        assertTrue(text, "reason: \"the client has no name\"" in text)
+        assertTrue(text, "changed-clients: 1" in text && "skipped: 1" in text && "clients-with-url: 1" in text)
         PsiTestUtil.checkErrorElements(myFixture.addFileToProject("report.yml", text))
     }
 

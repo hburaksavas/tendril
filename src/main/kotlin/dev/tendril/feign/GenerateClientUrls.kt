@@ -42,7 +42,7 @@ import javax.swing.JTable
 import javax.swing.table.AbstractTableModel
 import javax.swing.table.TableCellEditor
 
-/** Gives Feign clients of one service name one address, kept under one config key: plan, preview, write, report. */
+/** Gives Feign clients without a `url` one, kept under a config key made from their name: plan, preview, write, report. */
 internal object GenerateClientUrls {
     /** Opens the preview for the whole project, or for [only] and the clients that share its name. Call on the EDT. */
     fun start(project: Project, only: SmartPsiElementPointer<PsiClass>? = null, onDone: () -> Unit = {}) {
@@ -55,21 +55,23 @@ internal object GenerateClientUrls {
 
     private fun preview(project: Project, plan: UrlPlan, onDone: () -> Unit) {
         if (plan.groups.isEmpty()) {
-            notify(project, if (plan.done.isEmpty()) "No Feign clients found" else "Every Feign client reads its address from a shared key already")
+            notify(project, if (plan.withUrl == 0) "No Feign clients found" else "Nothing to generate: the Feign clients have a url already")
             return
         }
         val model = ClientUrlTable(plan.groups)
         if (!GenerateClientUrlsDialog(project, model).showAndGet()) return
         val outcomes = ClientUrlWriter.apply(project, model.choices()) ?: return
         val blocked = plan.groups.filter { it.blocked != null }
-        val text = ClientUrlReport.text(project.basePath, outcomes, model.skipped(), blocked, plan.done)
+        val text = ClientUrlReport.text(project.basePath, outcomes, model.skipped(), blocked, plan.withUrl)
         val report = runCatching { ClientUrlReport.write(project, text) }
         val changed = ClientUrlReport.changedClients(outcomes)
         val conflicts = blocked.size + outcomes.count { it.error != null }
+        val dummies = outcomes.count { it.error == null && it.isDummy }
         notify(
             project,
             (if (changed == 1) "1 client updated" else "$changed clients updated") +
-                (if (conflicts == 0) "" else if (conflicts == 1) ", 1 conflict" else ", $conflicts conflicts") +
+                (if (conflicts == 0) "" else if (conflicts == 1) ", 1 not possible" else ", $conflicts not possible") +
+                (if (dummies == 0) "" else ". Search for ${ClientUrlKeys.DUMMY_HOST} and enter the original address ($dummies)") +
                 (report.exceptionOrNull()?.let { ". The report could not be written: ${it.message}" } ?: ""),
             report.getOrNull(), if (conflicts > 0 || report.isFailure) NotificationType.WARNING else NotificationType.INFORMATION,
         )
@@ -90,7 +92,10 @@ internal class ClientUrlTable(groups: List<UrlGroup>) : AbstractTableModel() {
     class Row(val group: UrlGroup) {
         var key: UrlKey? = group.keys.firstOrNull()
         var address: String = key?.address.orEmpty()
-        var selected: Boolean = group.blocked == null && address.isNotEmpty() && key?.certain == true
+        var selected: Boolean = group.blocked == null && group.modules.isNotEmpty()
+
+        /** The address is a stand-in that the user has not replaced. */
+        val isDummy: Boolean get() = key?.let { it.dummy && it.address == address } == true
     }
 
     val rows: List<Row> = groups.sortedBy { it.blocked != null }.map(::Row)
@@ -138,11 +143,11 @@ internal class ClientUrlTable(groups: List<UrlGroup>) : AbstractTableModel() {
         fireTableRowsUpdated(row, row)
     }
 
-    /** Fills the rows without an address; `{name}` is the service name, `{service}` its part after the last dot. */
-    fun fillEmpty(template: String) {
+    /** Fills the rows without a real address; `{name}` is the service name, `{service}` its part after the last dot. */
+    fun fillDummies(template: String) {
         if (template.isBlank()) return
         for ((i, r) in rows.withIndex()) {
-            if (r.group.blocked != null || r.address.isNotEmpty() || "\${" in r.group.name) continue
+            if (r.group.blocked != null || r.address.isNotEmpty() && !r.isDummy || "\${" in r.group.name) continue
             setValueAt(template.replace("{name}", r.group.name).replace("{service}", r.group.name.substringAfterLast('.')), i, ADDRESS)
         }
     }
@@ -161,7 +166,7 @@ internal class ClientUrlTable(groups: List<UrlGroup>) : AbstractTableModel() {
     }
 
     private fun note(row: Row): String {
-        row.group.blocked?.let { return "Conflict: $it" }
+        row.group.blocked?.let { return "Not possible: $it" }
         val key = row.key ?: return ""
         val profiles = key.overrides.map { it.first.profile }.distinct()
         return (listOf(if (row.address == key.address) key.source else "entered here") +
@@ -207,7 +212,7 @@ private class GenerateClientUrlsDialog(project: Project, private val urls: Clien
     }
 
     override fun createCenterPanel(): JComponent {
-        val fill = JButton("Fill Empty Addresses").apply { addActionListener { urls.fillEmpty(template.text.trim()) } }
+        val fill = JButton("Fill Dummy Addresses").apply { addActionListener { urls.fillDummies(template.text.trim()) } }
         val top = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             add(JBLabel("Address pattern:"), BorderLayout.WEST)
             add(template, BorderLayout.CENTER)

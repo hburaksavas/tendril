@@ -20,8 +20,8 @@ internal object ClientUrlReport {
 
     fun changedClients(outcomes: List<UrlOutcome>) = outcomes.sumOf { it.clients.size }
 
-    /** [skipped] are the groups the user left out, [blocked] those that could not be offered, [done] those that needed nothing. */
-    fun text(basePath: String?, outcomes: List<UrlOutcome>, skipped: List<UrlGroup>, blocked: List<UrlGroup>, done: List<UrlGroup>): String {
+    /** [skipped] are the groups the user left out, [blocked] those that could not be offered, [withUrl] counts the clients that had a url. */
+    fun text(basePath: String?, outcomes: List<UrlOutcome>, skipped: List<UrlGroup>, blocked: List<UrlGroup>, withUrl: Int): String {
         fun path(file: VirtualFile?) = file?.path?.let { if (basePath != null) it.removePrefix("$basePath/") else it }.orEmpty()
         val written = outcomes.filter { it.error == null }
         val problems = blocked.map { it to it.blocked.orEmpty() } + outcomes.mapNotNull { o -> o.error?.let { o.choice.group to it } }
@@ -34,7 +34,7 @@ internal object ClientUrlReport {
         line(2, "changed-clients: ${changedClients(written)}")
         line(2, "conflicts: ${problems.size}")
         line(2, "skipped: ${skipped.size}")
-        line(2, "already-shared: ${done.size}")
+        line(2, "clients-with-url: $withUrl")
 
         section("clients", written.isEmpty())
         for (o in written) {
@@ -64,7 +64,6 @@ internal object ClientUrlReport {
             line(2, "- name: ${quote(group.name)}")
             line(4, "reason: ${quote(reason)}")
             line(4, "classes: [${group.clients.joinToString { quote(it.className) }}]")
-            if (group.conflictingUrls.isNotEmpty()) line(4, "urls: [${group.conflictingUrls.joinToString { quote(it) }}]")
         }
 
         section("skipped", skipped.isEmpty())
