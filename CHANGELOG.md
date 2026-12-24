@@ -2,6 +2,21 @@
 
 All notable changes to Tendril. The section of the version being built becomes the "What's New" text of the plugin.
 
+## [0.24.0]
+### Recordings
+- Overview shows request counts, P95 latency, errors and recent durations. Open Analysis to explore Insights, SQL Explorer, Service Map and Channels.
+- Request Flow links recorded calls across services using existing trace or correlation headers. Inspect JSON as a tree and compare responses side by side.
+- Filter recordings with presets and saved searches. Compare SQL totals with a baseline and jump to repository code when available.
+
+### Messaging
+- Messages shows adapter diagnostics, direction, Kafka consumer groups, partitions and offsets. Compose or edit text messages for Kafka and RabbitMQ.
+- Capture Spring JMS listener traffic and JmsTemplate.convertAndSend calls, including ActiveMQ, and observe Spring Cloud Stream functional channels.
+- Restart applications with the updated recorder to enable the new capture features.
+
+### Endpoints and HTTP
+- Mark favorites, revisit recent endpoints and see the latest recorded status and duration.
+- Collections groups requests into folders with environment variables, session Bearer tokens, response value extraction and sequential runs. Import Postman folders and requests with raw bodies.
+
 ## [0.23.2]
 ### Feign clients
 - Generate Client URLs writes the `url` with an empty default, such as `${feign.client.cash-credit.url:}`. Where the key is missing the application still starts, and the client is called by its name through service discovery.

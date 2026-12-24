@@ -92,6 +92,8 @@ internal class ApiRootPanel(private val project: Project) : JPanel(BorderLayout(
         tabs.addIconTab("Incoming", TendrilIcons.Incoming, "Incoming endpoints", incoming)
         tabs.addIconTab("Outgoing", TendrilIcons.Outgoing, "Outgoing Feign calls", outgoing)
         tabs.addIconTab("API Docs", AllIcons.Toolwindows.Documentation, "OpenAPI documents", docs)
+        tabs.addIconTab("Collections", AllIcons.Nodes.Folder, "Saved HTTP requests and sequences",
+            dev.tendril.http.CollectionsPanel(project, this))
         tabs.onSelect {
             if (tabs.selectedIndex == 2 && !docsLoaded) {
                 docsLoaded = true

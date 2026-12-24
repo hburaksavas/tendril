@@ -10,6 +10,32 @@ import java.util.concurrent.TimeUnit
 /** What the response panel says when a request fails: real failures, not a bare "ConnectException". */
 class HttpExecutorTest : TestCase() {
 
+    fun testCollectionRedirectAndCapture() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val token = java.util.concurrent.atomic.AtomicReference<String>()
+        server.createContext("/first") { exchange ->
+            token.set(exchange.requestHeaders.getFirst("Authorization"))
+            val body = """{"id":7}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.createContext("/items/7") { exchange ->
+            exchange.responseHeaders.add("Location", "/first")
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val variables = mutableMapOf("base" to base)
+            val first = HttpExecutor.send(ParsedRequest("GET", "$base/first", listOf("Authorization" to "Bearer local"), null, false))
+            CollectionsText.capture("# @capture id /id\nGET {{base}}/first", first.body, variables)
+            val next = HttpRequestText.parse("GET {{base}}/items/{{id}}", variables).getOrThrow()
+            assertEquals(302, HttpExecutor.send(ParsedRequest(next.method, next.url, next.headers, null, false)).status)
+            assertEquals("Bearer local", token.get())
+        } finally { server.stop(0) }
+    }
+
     private fun failure(url: String): String {
         val error = runCatching { HttpExecutor.send(ParsedRequest("GET", url, emptyList(), null)) }.exceptionOrNull()
         assertNotNull("$url should fail", error)

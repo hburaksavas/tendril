@@ -91,6 +91,14 @@ final class SqlRecording {
         if (stats == null) {
             stats = statements.size() < MAX_STATEMENTS ? new Stats() : other;
             if (stats != other) {
+                for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
+                    String name = frame.getClassName();
+                    if (!name.startsWith("org.springframework.") && !name.startsWith("dev.tendril.recorder.")
+                            && !name.contains("$$") && (name.contains("Repository") || name.endsWith("Dao") || name.endsWith("DAO"))) {
+                        stats.caller = name + "#" + frame.getMethodName();
+                        break;
+                    }
+                }
                 statements.put(sql, stats);
             }
         }
@@ -126,6 +134,8 @@ final class SqlRecording {
                 groups.put(template, group);
             }
             Stats target = group != null ? group : rest;
+            if (target.count == 0) target.caller = entry.getValue().caller;
+            else if (!java.util.Objects.equals(target.caller, entry.getValue().caller)) target.caller = null;
             target.count += entry.getValue().count;
             target.nanos += entry.getValue().nanos;
         }
@@ -138,9 +148,10 @@ final class SqlRecording {
     private static final class Stats {
         private long count;
         private long nanos;
+        private String caller;
 
         Json summary(String template) {
-            return Json.object().str("template", template).num("count", count).num("durationMicros", nanos / 1_000);
+            return Json.object().str("template", template).str("caller", caller).num("count", count).num("durationMicros", nanos / 1_000);
         }
     }
 }

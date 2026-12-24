@@ -10,7 +10,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 enum class RecordingKind { INCOMING, OUTGOING, MESSAGE }
 
-data class SqlSummary(val template: String, val count: Long, val durationMicros: Long) {
+data class SqlSummary(val template: String, val count: Long, val durationMicros: Long, val caller: String? = null) {
     val possibleNPlusOne get() = count >= 5 && template.trimStart().startsWith("select ", ignoreCase = true)
 }
 
@@ -51,6 +51,10 @@ class Recording(
     /** The recorder kept only the first 64 KB of the body. */
     val bodyTruncated: Boolean = false,
     val responseBodyTruncated: Boolean = false,
+    val responseBytes: Long? = null,
+    val group: String? = null,
+    val partition: Long? = null,
+    val offset: Long? = null,
 ) {
     /** Whether [call] was made while serving this request. Flows count from 1 in every run of an application. */
     fun made(call: Recording): Boolean = flow > 0 && call.flow == flow && call.app == app
@@ -68,6 +72,7 @@ class Recording(
             }
             val extra = listOfNotNull(
                 o.str("valueType")?.let { "value type $it" },
+                o.str("consumerGroup")?.let { "group $it" },
                 o.long("partition")?.let { "partition $it" },
                 o.long("offset")?.let { "offset $it" },
             ).joinToString(", ").ifEmpty { null }
@@ -103,10 +108,15 @@ class Recording(
                         summary.str("template") ?: return@mapNotNull null,
                         summary.long("count") ?: return@mapNotNull null,
                         summary.long("durationMicros") ?: return@mapNotNull null,
+                        summary.str("caller"),
                     )
                 }.orEmpty(),
                 mock = o.str("mock"),
                 app = o.str("app"),
+                responseBytes = o.long("responseBytes"),
+                group = o.str("consumerGroup"),
+                partition = o.long("partition"),
+                offset = o.long("offset"),
                 sent = o.str("direction") == "out",
                 bodyTruncated = o.str("bodyTruncated") == "true",
                 responseBodyTruncated = o.str("responseBodyTruncated") == "true",

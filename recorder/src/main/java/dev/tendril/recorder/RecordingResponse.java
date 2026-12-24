@@ -28,6 +28,8 @@ final class RecordingResponse extends HttpServletResponseWrapper {
     }
 
     /** The first bytes written, at most one more than a recording keeps. */
+    long totalBytes() { return copy.total; }
+
     byte[] body() {
         if (writer != null) {
             writer.flush();
@@ -83,6 +85,12 @@ final class RecordingResponse extends HttpServletResponseWrapper {
     /** Bytes up to a limit; the rest is not kept. */
     private static final class Copy extends ByteArrayOutputStream {
         private final int limit;
+        private long total;
+
+        @Override public synchronized void reset() {
+            super.reset();
+            total = 0;
+        }
 
         Copy(int limit) {
             super(256);
@@ -91,6 +99,7 @@ final class RecordingResponse extends HttpServletResponseWrapper {
 
         @Override
         public synchronized void write(int b) {
+            total++;
             if (count < limit) {
                 super.write(b);
             }
@@ -98,6 +107,7 @@ final class RecordingResponse extends HttpServletResponseWrapper {
 
         @Override
         public synchronized void write(byte[] b, int off, int len) {
+            total += len;
             int room = limit - count;
             if (room > 0) {
                 super.write(b, off, Math.min(len, room));

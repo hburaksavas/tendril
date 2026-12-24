@@ -56,6 +56,7 @@ import javax.swing.DefaultListModel
 import javax.swing.JButton
 import javax.swing.JList
 import javax.swing.JPanel
+import javax.swing.JOptionPane
 import javax.swing.JSpinner
 import javax.swing.SpinnerNumberModel
 import javax.swing.Timer
@@ -262,7 +263,32 @@ internal class RecordingPane(
         sourceButton.addActionListener { navigateToController(parent) }
         mockButton.addActionListener { list.selectedValue?.let { dev.tendril.mocks.MockResponseAction.fromRecording(project, it) } }
         testButton.addActionListener { generateTest(parent) }
-        val actions = dev.tendril.ui.OverflowRow(listOf(replayButton, openButton, sourceButton, mockButton, testButton))
+        val flow = ActionLink("Request Flow") { list.selectedValue?.let { Inspectors.flow(project, parent, it, this) } }
+        val compare = ActionLink("Compare previous") { list.selectedValue?.let { Inspectors.compare(project, it, shown) } }
+        val json = ActionLink("JSON tree") {
+            val item = list.selectedValue ?: return@ActionLink
+            Inspectors.json(project, this, if (kind == RecordingKind.MESSAGE) item.body else item.responseBody ?: item.body)
+        }
+        val compose = ActionLink("New message") {
+            val transport = JOptionPane.showInputDialog(this, "Transport", "New message", JOptionPane.PLAIN_MESSAGE,
+                null, arrayOf("kafka", "rabbit"), "kafka") as? String ?: return@ActionLink
+            writeMessage(transport, null)
+        }
+        val edit = ActionLink("Edit and send") {
+            val item = list.selectedValue ?: return@ActionLink
+            if (item.transport !in listOf("kafka", "rabbit") || item.bodyTruncated || item.bodyEncoding == "base64")
+                Messages.showInfoMessage(project, "Select a complete Kafka or RabbitMQ text payload.", "Edit Message")
+            else writeMessage(item.transport!!, item)
+        }
+        val actions = dev.tendril.ui.OverflowRow(listOf(replayButton, compose, edit, flow, openButton, sourceButton,
+            json, compare, mockButton, testButton))
+        actions.setShown(flow, kind == RecordingKind.INCOMING)
+        actions.setShown(compare, kind != RecordingKind.MESSAGE)
+        actions.setShown(compose, kind == RecordingKind.MESSAGE)
+        actions.setShown(edit, kind == RecordingKind.MESSAGE)
+        list.registerKeyboardAction({ json.doClick() }, javax.swing.KeyStroke.getKeyStroke("alt J"), WHEN_FOCUSED)
+        if (kind == RecordingKind.INCOMING)
+            list.registerKeyboardAction({ flow.doClick() }, javax.swing.KeyStroke.getKeyStroke("alt F"), WHEN_FOCUSED)
         actions.setShown(openButton, kind != RecordingKind.MESSAGE)
         actions.setShown(mockButton, kind != RecordingKind.MESSAGE)
         actions.setShown(testButton, kind == RecordingKind.INCOMING)
@@ -309,7 +335,13 @@ internal class RecordingPane(
                     add(clear, BorderLayout.EAST)
                 }, BorderLayout.NORTH)
                 add(dev.tendril.ui.OverflowRow(presets.map { (label, token) ->
-                    ActionLink(label) { openFilter(token) }.also { quickLinks[token] = it }
+                    ActionLink(label) { openFilter(token) }.apply {
+                        border = JBUI.Borders.empty(2, 5)
+                        isOpaque = true
+                        background = JBColor(0xe3eaf4, 0x323b48)
+                        toolTipText = if (token.isBlank()) "Clear filters" else token
+                        quickLinks[token] = this
+                    }
                 }), BorderLayout.CENTER)
                 add(notices.apply {
                     isVisible = false
@@ -339,13 +371,13 @@ internal class RecordingPane(
                 appendLine(app.label + if (app.recording == false) " · Paused" else "")
                 appendLine(when (app.messageHooks) {
                     null -> "Waiting for adapter details. If this persists, update the recorder and restart the application."
-                    "" -> "No Spring Kafka or RabbitMQ recorder detected."
+                    "" -> "No supported Spring messaging adapter detected."
                     else -> app.messageHooks
                 })
                 app.delivery?.let { appendLine(it) }
             }
             appendLine()
-            appendLine("Listener and batch indicate instrumented Spring listener factories. Producer indicates a KafkaTemplate or RabbitTemplate.")
+            appendLine("Listener and batch indicate instrumented Spring listener factories. Producer indicates a Spring messaging template. Input and output indicate Cloud Stream channels.")
             appendLine()
             append("Only messages handled by this application while recording are shown. Direct broker clients and earlier messages are not captured.")
         }
@@ -436,6 +468,10 @@ internal class RecordingPane(
 
     /** [arrived]: the filters are the same and only recordings came or went, so the list stays where it was scrolled to. */
     private fun refreshList(arrived: Boolean = false) {
+        quickLinks.forEach { (token, link) ->
+            val active = if (errorsOnly) token == "has:error" else pathSearch.text.trim() == token
+            link.background = if (active) JBColor(0xc8ddfa, 0x364e70) else JBColor(0xe9edf3, 0x30353e)
+        }
         val filter = RecordingFilter(pathSearch.text)
         val recordings = shown.filter { recording ->
             val matchesError = !errorsOnly || recording.error != null || (recording.status ?: 0) in 400..599
@@ -500,6 +536,9 @@ internal class RecordingPane(
             r.routingKey?.takeIf { it.isNotEmpty() && it != r.destination }?.let { Fragment("  $it", Palette.MUTED) },
         )
         p.secondary = buildList {
+            r.group?.let { add(Fragment("$it   ", Palette.MUTED)) }
+            r.partition?.let { add(Fragment("P$it  ", Palette.MUTED)) }
+            r.offset?.let { add(Fragment("#$it   ", Palette.MUTED)) }
             add(Fragment(if (r.sent) "sent   " else "received   ", Palette.MUTED))
             if (r.status != null) add(Fragment("${r.status}", Palette.status(r.status), bold = true))
             else if (r.error != null) add(Fragment("failed", Palette.FAILED, bold = true))
@@ -528,7 +567,7 @@ internal class RecordingPane(
     private fun emptyHint() = when (kind) {
         RecordingKind.INCOMING -> "Send a request to the app."
         RecordingKind.OUTGOING -> "Make a Feign call."
-        RecordingKind.MESSAGE -> "Send a Kafka or Rabbit message."
+        RecordingKind.MESSAGE -> "Send a message."
     }
 
     private fun select() {
@@ -709,6 +748,14 @@ internal class RecordingPane(
         else "This message was deserialized into an object, so it cannot be republished as it was."
         r.url.isNullOrEmpty() -> "The address was not recorded, so it cannot be sent again."
         else -> "The body is binary and cannot be replayed."
+    }
+
+    private fun writeMessage(transport: String, item: Recording?) {
+        val kafka = transport == "kafka"
+        val target = dev.tendril.messaging.ListenerTarget(transport, "Messages", listOfNotNull(item?.destination),
+            item?.exchange, if (kafka) null else item?.routingKey, emptyList(), null, false)
+        dev.tendril.messaging.SendTestMessageAction().compose(project, target, item?.body.orEmpty(), true,
+            if (kafka) item?.routingKey else null)
     }
 
     private fun openSelected() {

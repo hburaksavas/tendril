@@ -188,7 +188,7 @@ internal class WaterfallPanel : JPanel() {
 
 private val traceHeader = Regex("00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}")
 
-private fun Recording.traceParent(): String? {
+internal fun Recording.traceParent(): String? {
     val value = headers.singleOrNull { it.first.equals("traceparent", true) }?.second ?: return null
     val match = traceHeader.matchEntire(value) ?: return null
     if (match.groupValues.drop(1).any { id -> id.all { it == '0' } }) return null

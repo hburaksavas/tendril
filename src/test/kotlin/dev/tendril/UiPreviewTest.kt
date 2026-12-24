@@ -245,7 +245,32 @@ class UiPreviewTest : SpringTestCase() {
         incomingPane.show(samples)
         val overview = dev.tendril.recordings.RecordingOverview { _, _, _ -> }
         overview.update(mapOf(RecordingKind.INCOMING to samples))
-        UiSnapshot.save(overview, "recordings-overview", 650, 400)
+        UiSnapshot.save(overview, "recordings-overview", 650, 570)
+        val laf = javax.swing.UIManager.getLookAndFeel()
+        val bright = com.intellij.ui.JBColor.isBright()
+        try {
+            javax.swing.UIManager.setLookAndFeel(com.intellij.ide.ui.laf.darcula.DarculaLaf())
+            com.intellij.ui.JBColor.setDark(true)
+            val dark = dev.tendril.recordings.RecordingOverview { _, _, _ -> }
+            dark.update(mapOf(RecordingKind.INCOMING to samples))
+            UiSnapshot.save(dark, "overview-darcula", 650, 570)
+        } finally {
+            javax.swing.UIManager.setLookAndFeel(laf)
+            com.intellij.ui.JBColor.setDark(!bright)
+        }
+        UiSnapshot.save(dev.tendril.http.CollectionsPanel(project, testRootDisposable), "collections", 910, 510)
+        val analysis = dev.tendril.recordings.TrafficPanel(project, testRootDisposable) {}
+        analysis.display(2, listOf(
+            dev.tendril.recordings.TrafficRow(listOf("orders", "inventory", "Live", 24, 73L, 0)),
+            dev.tendril.recordings.TrafficRow(listOf("orders", "billing", "Live", 12, 602L, 3)),
+            dev.tendril.recordings.TrafficRow(listOf("inventory", "catalog", "Source", "—", "—", "—")),
+        ))
+        UiSnapshot.save(analysis, "analysis", 810, 410)
+        analysis.display(1, listOf(
+            dev.tendril.recordings.TrafficRow(listOf("select id from orders where id = ?", 120L, 5.5, 660.0, 3, 20.0)),
+            dev.tendril.recordings.TrafficRow(listOf("update inventory set quantity = ?", 2L, 7.0, 14.0, 0, -8.0)),
+        ))
+        UiSnapshot.save(analysis, "sql-explorer", 810, 400)
         UiSnapshot.save(incomingPane, "recordings-incoming", 900, 380)
 
         UiSnapshot.save(incomingPane, "recordings-incoming-narrow", 650, 380)

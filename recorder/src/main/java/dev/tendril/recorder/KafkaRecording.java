@@ -83,7 +83,7 @@ final class KafkaRecording extends MessageHooks implements BeanPostProcessor {
         @Override
         public ConsumerRecord<Object, Object> intercept(ConsumerRecord<Object, Object> record,
                                                         Consumer<Object, Object> consumer) {
-            safelyRecord(record);
+            safelyRecord(record, consumer);
             return next == null ? record : next.intercept(record, consumer);
         }
 
@@ -123,7 +123,7 @@ final class KafkaRecording extends MessageHooks implements BeanPostProcessor {
         @Override
         public ConsumerRecords<Object, Object> intercept(ConsumerRecords<Object, Object> records, Consumer<Object, Object> consumer) {
             for (ConsumerRecord<Object, Object> record : records) {
-                safelyRecord(record);
+                safelyRecord(record, consumer);
             }
             return next == null ? records : next.intercept(records, consumer);
         }
@@ -214,15 +214,21 @@ final class KafkaRecording extends MessageHooks implements BeanPostProcessor {
         }
     }
 
-    private static void safelyRecord(ConsumerRecord<Object, Object> record) {
+    private static void safelyRecord(ConsumerRecord<Object, Object> record, Consumer<?, ?> consumer) {
         try {
-            record(record);
+            String group = null;
+            try {
+                if (consumer != null) group = consumer.groupMetadata().groupId();
+            } catch (RuntimeException | LinkageError ignored) { }
+            record(record, group);
         } catch (RuntimeException ignored) {
             // recording must never affect the application
         }
     }
 
-    static void record(ConsumerRecord<Object, Object> r) {
+    static void record(ConsumerRecord<Object, Object> r) { record(r, null); }
+
+    private static void record(ConsumerRecord<Object, Object> r, String group) {
         if (!Sender.active()) {
             return; // nobody to record for
         }
@@ -245,6 +251,7 @@ final class KafkaRecording extends MessageHooks implements BeanPostProcessor {
                     .num("flow", 0)
                     .str("destination", topic)
                     .str("routingKey", key)
+                    .str("consumerGroup", group)
                     .num("partition", partition)
                     .num("offset", offset)
                     .headers("headers", headers);

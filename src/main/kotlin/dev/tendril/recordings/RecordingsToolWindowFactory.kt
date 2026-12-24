@@ -94,6 +94,11 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
     )
 
     private var compact = false
+    private val analysis = TrafficPanel(project, this) { event ->
+        val pane = panes.getValue(event.kind)
+        pane.openFilter("", event)
+        tabs.select(pane)
+    }
     private val overview = RecordingOverview { kind, filter, item ->
         val pane = panes.getValue(kind)
         pane.openFilter(filter, item)
@@ -132,9 +137,23 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
             "Mocks", AllIcons.FileTypes.Json, "Mocks: responses the recorder gives instead of a Feign call or a controller",
             dev.tendril.mocks.MocksPane(project, this), side(3),
         )
-        tabs.addIconTab("Overview", AllIcons.Toolwindows.Documentation, "Recorded traffic and diagnostics",
-            com.intellij.ui.ScrollPaneFactory.createScrollPane(overview, true), side(4))
-        tabs.onSelect { if (tabs.selectedIndex == 4) overview.update(store.snapshotAll()) else overview.reset() }
+        val dashboard = dev.tendril.ui.TabStrip(project, this)
+        dashboard.add("Summary", com.intellij.ui.ScrollPaneFactory.createScrollPane(overview, true))
+        dashboard.add("Analysis", analysis)
+        tabs.addIconTab("Overview", AllIcons.Toolwindows.Documentation, "Summary, Insights, SQL Explorer, Service Map and Channels",
+            dashboard.component, side(4))
+        dashboard.onSelect {
+            if (dashboard.selectedIndex == 1) analysis.update(store.snapshotAll()) else analysis.reset()
+        }
+        tabs.onSelect {
+            if (tabs.selectedIndex == 4) {
+                overview.update(store.snapshotAll())
+                if (dashboard.selectedIndex == 1) analysis.update(store.snapshotAll())
+            } else {
+                overview.reset()
+                analysis.reset()
+            }
+        }
         add(tabs.component, BorderLayout.CENTER)
         store.addListener(this) { ApplicationManager.getApplication().invokeLater({ update() }, ModalityState.any()) }
         // the connection state fades after the application stops, with no event to tell us
@@ -161,7 +180,10 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
 
     private fun update() {
         val data = store.snapshotAll()
-        if (tabs.selectedIndex == 4) overview.update(data)
+        if (tabs.selectedIndex == 4) {
+            overview.update(data)
+            if (analysis.isShowing) analysis.update(data)
+        }
         panes.forEach { (kind, pane) ->
             val items = data.getValue(kind)
             pane.show(items)

@@ -13,6 +13,8 @@ dependencies {
     compileOnly("org.springframework.boot:spring-boot-autoconfigure")
     compileOnly("org.springframework:spring-web")
     compileOnly("org.springframework:spring-context")
+    compileOnly("org.springframework:spring-jms")
+    compileOnly("jakarta.jms:jakarta.jms-api")
     compileOnly("jakarta.servlet:jakarta.servlet-api")
     compileOnly("io.github.openfeign:feign-core:13.6")
     compileOnly("org.springframework.amqp:spring-rabbit")
@@ -100,4 +102,25 @@ springBootLines.forEach { (name, version) ->
         systemProperty("tendril.recorder.jar", tasks.jar.get().archiveFile.get().asFile.absolutePath)
     }
     tasks.test { dependsOn(compat) }
+}
+
+// Real, in-process brokers stay off the agent and the compatibility test classpaths.
+val broker = sourceSets.create("broker")
+dependencies {
+    add("brokerImplementation", sourceSets.main.get().output)
+    add("brokerImplementation", platform("org.springframework.boot:spring-boot-dependencies:3.5.7"))
+    add("brokerImplementation", "org.springframework:spring-jms")
+    add("brokerImplementation", "org.springframework.integration:spring-integration-core")
+    add("brokerImplementation", "org.apache.activemq:activemq-broker")
+    add("brokerImplementation", "org.springframework.kafka:spring-kafka")
+    add("brokerImplementation", "org.springframework.kafka:spring-kafka-test")
+    add("brokerImplementation", "org.junit.jupiter:junit-jupiter")
+    add("brokerRuntimeOnly", "org.junit.platform:junit-platform-launcher")
+}
+tasks.register<Test>("brokerTest") {
+    testClassesDirs = broker.output.classesDirs
+    classpath = broker.runtimeClasspath
+    // Kafka testkit uppercases "classic" with the host locale.
+    systemProperty("user.language", "en")
+    useJUnitPlatform()
 }

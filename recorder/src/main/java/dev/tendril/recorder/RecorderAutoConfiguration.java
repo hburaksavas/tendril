@@ -67,6 +67,18 @@ public class RecorderAutoConfiguration {
     }
 
     @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = {"org.springframework.jms.core.JmsTemplate", "jakarta.jms.Message"})
+    static class Jms {
+        @Bean static BeanPostProcessor tendrilJmsRecording() { return new JmsRecording(); }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "org.springframework.cloud.stream.binding.BindingService")
+    static class Stream {
+        @Bean static BeanPostProcessor tendrilStreamRecording() { return new StreamRecording(); }
+    }
+
+    @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(name = "feign.Capability")
     static class Feign {
         @Bean

@@ -49,10 +49,15 @@ class SendTestMessageAction : AnAction() {
         val file = e.getData(CommonDataKeys.PSI_FILE) ?: return
         val method = Listeners.methodAt(file, editor.caretModel.offset) ?: return
         val target = Listeners.target(project, method) ?: return
-        val dialog = SendMessageDialog(project, target, Listeners.samplePayload(target))
+        compose(project, target, Listeners.samplePayload(target))
+    }
+
+    internal fun compose(project: Project, target: ListenerTarget, sample: String, fromRecording: Boolean = false,
+                         initialKey: String? = null) {
+        val dialog = SendMessageDialog(project, target, sample, fromRecording, initialKey)
         if (!dialog.showAndGet()) return
         val messages = dialog.messages()
-        dialog.remember()
+        if (!fromRecording) dialog.remember()
         object : Task.Backgroundable(project, "Sending test message", true) {
             override fun run(indicator: ProgressIndicator) {
                 val results = messages.map { RecorderServer.getInstance().sendMessage(project, it) }
@@ -72,7 +77,7 @@ class SendTestMessageAction : AnAction() {
     }
 }
 
-internal class SendMessageDialog(private val project: Project, private val target: ListenerTarget, sample: String) : DialogWrapper(project) {
+internal class SendMessageDialog(private val project: Project, private val target: ListenerTarget, sample: String, fromRecording: Boolean = false, initialKey: String? = null) : DialogWrapper(project) {
     private val store = PropertiesComponent.getInstance(project)
     private val key = "tendril.message.${target.transport}.${target.label}"
 
@@ -86,7 +91,7 @@ internal class SendMessageDialog(private val project: Project, private val targe
     }
     private val headers = JBTextArea(3, 40).apply { emptyText.text = "Name: value, one per line" }
     private val payload = EditorTextField(
-        store.getValue("$key.payload") ?: sample, project,
+        if (fromRecording) sample else store.getValue("$key.payload") ?: sample, project,
         if (target.isText && !target.batch) PlainTextFileType.INSTANCE else FileTypeManager.getInstance().getFileTypeByExtension("json"),
     ).apply {
         setOneLineMode(false)
@@ -96,10 +101,12 @@ internal class SendMessageDialog(private val project: Project, private val targe
     init {
         title = "Send Test Message to ${target.label}"
         setOKButtonText("Send")
-        store.getValue("$key.destination")?.let { destination.selectedItem = it }
-        store.getValue("$key.exchange")?.let { exchange.text = it }
-        store.getValue("$key.key")?.let { messageKey.text = it }
-        store.getValue("$key.headers")?.let { headers.text = it }
+        if (fromRecording) messageKey.text = initialKey.orEmpty() else {
+            store.getValue("$key.destination")?.let { destination.selectedItem = it }
+            store.getValue("$key.exchange")?.let { exchange.text = it }
+            store.getValue("$key.key")?.let { messageKey.text = it }
+            store.getValue("$key.headers")?.let { headers.text = it }
+        }
         init()
     }
 

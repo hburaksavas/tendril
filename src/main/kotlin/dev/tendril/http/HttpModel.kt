@@ -24,7 +24,7 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import kotlin.random.Random
 
-class ParsedRequest(val method: String, val url: String, val headers: List<Pair<String, String>>, val body: String?)
+class ParsedRequest(val method: String, val url: String, val headers: List<Pair<String, String>>, val body: String?, val followRedirects: Boolean = true)
 
 class HttpResult(
     val status: Int,
@@ -176,7 +176,7 @@ object HttpExecutor {
         if (connection is HttpsURLConnection) ideSslContext()?.let { connection.sslSocketFactory = it.socketFactory }
         connection.connectTimeout = Duration.ofSeconds(CONNECT_SECONDS).toMillis().toInt()
         connection.readTimeout = responseTimeout.toMillis().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        connection.instanceFollowRedirects = true
+        connection.instanceFollowRedirects = request.followRedirects
         connection.useCaches = false
         connection.requestMethod = method
         for ((name, value) in request.headers) connection.addRequestProperty(name, value) // the JDK drops restricted ones
@@ -203,7 +203,7 @@ object HttpExecutor {
         val client = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(CONNECT_SECONDS))
-            .followRedirects(HttpClient.Redirect.NORMAL)
+            .followRedirects(if (request.followRedirects) HttpClient.Redirect.NORMAL else HttpClient.Redirect.NEVER)
             .apply {
                 proxy(object : ProxySelector() {
                     override fun select(target: URI) = listOf(proxyFor(target))

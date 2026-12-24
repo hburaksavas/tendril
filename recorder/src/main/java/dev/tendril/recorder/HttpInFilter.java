@@ -192,6 +192,7 @@ final class HttpInFilter implements Filter {
         String requestType = original.getContentType();
         byte[] body = request.getContentAsByteArray();
         byte[] responseBody = response.body();
+        long responseBytes = response.totalBytes();
         int status = response.getStatus();
         Object handlerAttribute = original.getAttribute("org.springframework.web.servlet.HandlerMapping.bestMatchingHandler");
         String handler = handlerAttribute instanceof HandlerMethod h
@@ -216,6 +217,7 @@ final class HttpInFilter implements Filter {
                     .body("body", body, requestType)
                     .num("status", status)
                     .headers("responseHeaders", responseHeaders)
+                    .num("responseBytes", responseBytes)
                     .body("responseBody", responseBody, responseType)
                     .str("handler", handler)
                     .str("pattern", pattern);

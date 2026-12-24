@@ -22,6 +22,25 @@ See [CHANGELOG.md](CHANGELOG.md) for what each release contains.
 - Use **Filters** to complete a partial token or save a search in the project workspace (up to 15 per tab). Avoid saving sensitive query strings. Quick links replace the current filters.
 - **SQL** initially lists the most expensive templates first. Choose **Sort by count** to see repeated queries, **Hide templates** for a compact report, or **Controller** to visit the request handler. **Timeline** shows the longest outgoing call. **Replay result** compares elapsed times as well as responses.
 
+### Explore recorded traffic
+
+**Overview → Summary** shows P95 latency and the last 50 request durations. In **Overview → Analysis**, choose a view and double-click a row or press Enter to open the associated recording or local source when available.
+
+| View | What it measures |
+|---|---|
+| Insights | Repeated method, URL and body within a flow, possible N+1, SQL totals ≥ 500 ms, responses ≥ 1 MiB, arrays with at least 100 elements and no common paging parameters, and ≥ 30% errors over the last 10–50 requests per process. Unobserved endpoints come from the local service snapshot. Each finding needs review. |
+| SQL Explorer | Totals and weighted averages by template across retained requests. Set a baseline, clear the request list and run another workload to compare total milliseconds. Repository opens a captured repository or DAO frame from the most expensive request when available. Proxy-only stacks may lack this information. |
+| Service Map | Live outbound calls grouped by source and destination with counts, average time and errors. Source rows come from the local Feign snapshot. The diagram shows the first five filtered edges. |
+| Channels | Counts per transport, exchange and destination. Open the latest event in a group to inspect it. |
+
+Select **Request Flow** or press Alt+F on an incoming request. Expand calls to see linked services. Matching uses existing W3C trace headers or a unique matching request/correlation ID, HTTP method, path and time window. No headers are injected. Only messages sharing the application and flow are attached. A star marks the longest call or cumulative SQL template time per request. **JSON tree** (Alt+J) expands complete JSON payloads. **Compare previous** opens the IDE diff against the preceding retained text response for the same method and route.
+
+### HTTP collections
+
+In **Endpoints → Collections**, save entries such as `Orders/Create` and `Orders/Read` with Ctrl+S. Send with Ctrl+Enter. **Run folder** sends saved requests in list order and stops on errors, redirects or changes of origin. History holds 100 session results. Select an environment defined in the project's HTTP environment files. Saved text is plain workspace data. Keep secrets in variables and use `Authorization: Bearer {{bearer}}` for the session token.
+
+Put `# @capture id /data/id` before the first request line to extract a JSON scalar for the next request, such as `GET {{baseUrl}}/orders/{{id}}`. Postman import supports nested folders, raw URLs, headers and raw bodies. Scripts, authentication settings, collection variables and multipart bodies are not imported. Review custom headers, bodies and URLs before saving.
+
 ## When Messages is empty
 
 Open **Recordings → Messages → Diagnostics**. Start the application with the current recorder and allow one heartbeat (about 15 seconds) after startup. Each connected application reports the Spring adapters installed in that process. The report includes no payloads, bean names or broker addresses.
@@ -29,7 +48,11 @@ Open **Recordings → Messages → Diagnostics**. Start the application with the
 - **listener** and **batch** mean the recorder attached to a listener container factory. **producer** means it attached to a Spring KafkaTemplate or RabbitTemplate. These indicators do not confirm broker connectivity or actual traffic.
 - **no hooks** means the adapter loaded but no supported bean has been instrumented yet. **failed** means an installation step failed. Check the Spring library version and custom factories.
 - Resume paused recording, clear filters with **All**, then send or receive a new message through that application. **Sent** and **Received** filter direction. A RabbitMQ publish is recorded before broker confirmation. Kafka sends are recorded on the producer callback.
-- Direct broker clients, JMS and traffic handled only by other processes are outside these Spring adapters. The recorder does not browse broker history.
+- Direct broker clients and traffic handled only by other processes are outside these Spring adapters. The recorder does not browse broker history.
+
+**New message** and **Edit and send** open the Kafka/RabbitMQ text editor. Check the target application and routing before sending. Kafka recordings show partition, offset and consumer group when available. Additional read-only adapters observe Spring JMS listener containers and JmsTemplate.convertAndSend (including ActiveMQ) and Spring Cloud Stream functional channels named like orders-in-0 and orders-out-0. A channel event confirms local processing only. Binder-level recordings may also appear.
+
+Run `./gradlew :recorder:brokerTest` for embedded Kafka and ActiveMQ broker tests and a Spring Integration channel test. Broker libraries are isolated from the agent.
 
 ## Generate Feign client URLs
 
