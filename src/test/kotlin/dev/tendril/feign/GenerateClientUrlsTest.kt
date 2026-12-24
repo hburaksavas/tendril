@@ -46,7 +46,7 @@ class GenerateClientUrlsTest : SpringTestCase() {
         val b = client("BClient", "\"CREDIT.cash-credit\"")
         val config = yaml("application.yml", "server:\n  port: 8080\n")
         val outcomes = apply("http://gateway/{service}")
-        val url = "\${feign.client.credit.cash-credit.url}"
+        val url = "\${feign.client.credit.cash-credit.url:}"
         assertEquals("@FeignClient(name = \"CREDIT.cash-credit\", contextId = \"a\", url = \"$url\")", annotation(a))
         assertEquals("@FeignClient(value = \"CREDIT.cash-credit\", url = \"$url\")", annotation(b))
         assertEquals(
@@ -75,8 +75,8 @@ class GenerateClientUrlsTest : SpringTestCase() {
             """,
         )
         apply("http://credit")
-        assertTrue(annotation(a), "url = \"\${feign.client.cash-credit.url}\"" in annotation(a))
-        assertTrue(annotation(b), "url = \"\${feign.client.cash-credit.url}\"" in annotation(b))
+        assertTrue(annotation(a), "url = \"\${feign.client.cash-credit.url:}\"" in annotation(a))
+        assertTrue(annotation(b), "url = \"\${feign.client.cash-credit.url:}\"" in annotation(b))
         assertTrue(config.text, "      name: CREDIT.cash-credit # the service\n      url: http://credit\n      timeout: 5\n    other:" in config.text)
     }
 
@@ -91,7 +91,7 @@ class GenerateClientUrlsTest : SpringTestCase() {
         val config = yaml("application.yml", "feign:\n  client:\n    cash: something\nserver:\n  port: 1\n")
         assertNull(apply("http://cash").single().error)
         assertEquals("feign:\n  client:\n    cash: something\nserver:\n  port: 1\nfeign.client.cash.url: http://cash", config.text.trimEnd())
-        assertTrue("url = \"\${feign.client.cash.url}\"" in annotation(a))
+        assertTrue("url = \"\${feign.client.cash.url:}\"" in annotation(a))
     }
 
     fun `test a file that cannot take the key leaves config and client alone`() {
@@ -110,7 +110,7 @@ class GenerateClientUrlsTest : SpringTestCase() {
         val before = config.text
         apply()
         assertEquals(before, config.text)
-        assertTrue("url = \"\${feign.client.cash.url}\"" in annotation(a))
+        assertTrue("url = \"\${feign.client.cash.url:}\"" in annotation(a))
     }
 
     fun `test the address is found under known keys, with its environment variable and per profile`() {
@@ -172,8 +172,8 @@ class GenerateClientUrlsTest : SpringTestCase() {
         val config = yaml("application.yml", "a: 1\n")
         apply()
         assertEquals(before, listOf(a, b, d).map { it.text })
-        assertEquals("@FeignClient(name = \"x\", url = \"\${feign.client.x.url}\")", annotation(c))
-        assertEquals("@FeignClient(name = \"y\", url = \"\${feign.client.y.url}\")", annotation(e))
+        assertEquals("@FeignClient(name = \"x\", url = \"\${feign.client.x.url:}\")", annotation(c))
+        assertEquals("@FeignClient(name = \"y\", url = \"\${feign.client.y.url:}\")", annotation(e))
         assertTrue(config.text, "url: http://replace-with-original-url/x" in config.text)
         assertTrue(config.text, "url: http://y" in config.text)
     }
@@ -207,8 +207,8 @@ class GenerateClientUrlsTest : SpringTestCase() {
         val b = client("BClient", "name = \"config\"")
         yaml("application.yml", "a: 1\n")
         apply()
-        assertTrue(annotation(a), "url = \"\${feign.client.services.cash.url}\"" in annotation(a))
-        assertTrue(annotation(b), "url = \"\${feign.client.config-service.url}\"" in annotation(b))
+        assertTrue(annotation(a), "url = \"\${feign.client.services.cash.url:}\"" in annotation(a))
+        assertTrue(annotation(b), "url = \"\${feign.client.config-service.url:}\"" in annotation(b))
     }
 
     fun `test without a default config every profile gets the key`() {
@@ -235,7 +235,20 @@ class GenerateClientUrlsTest : SpringTestCase() {
         assertTrue(table.rows.none { it.selected })
         table.setValueAt(true, 0, ClientUrlTable.SELECTED)
         ClientUrlWriter.apply(project, table.choices())
-        assertTrue(annotation(a), "url = \"\${feign.client.cash.url}\"" in annotation(a))
+        assertTrue(annotation(a), "url = \"\${feign.client.cash.url:}\"" in annotation(a))
+    }
+
+    fun `test the generated url falls back to the name where the key is missing`() {
+        val a = client("AClient", "name = \"cash\"")
+        val config = yaml("application.yml", "a: 1\n")
+        apply("http://gateway/cash")
+        assertTrue("url = \"\${feign.client.cash.url:}\"" in annotation(a))
+        fun resolution() = FeignResolver.resolveIn(project, FeignScanner.cached(project).single(), emptyList()).resolution
+        assertEquals("http://gateway/cash", resolution().url)
+        myFixture.saveText(config.virtualFile, "a: 1\n")
+        com.intellij.psi.PsiDocumentManager.getInstance(project).commitAllDocuments()
+        assertNull(resolution().url)
+        assertEmpty(resolution().unresolved)
     }
 
     fun `test Kotlin clients`() {
@@ -246,8 +259,8 @@ class GenerateClientUrlsTest : SpringTestCase() {
         )
         yaml("application.yml", "feign:\n  client:\n    k:\n      name: K\n")
         apply("http://{name}")
-        assertTrue(a.text, "@FeignClient(\"cash\", url = \"\\\${feign.client.cash.url}\")" in a.text)
-        assertTrue(a.text, "url = \"\\\${feign.client.k.url}\"" in a.text)
+        assertTrue(a.text, "@FeignClient(\"cash\", url = \"\\\${feign.client.cash.url:}\")" in a.text)
+        assertTrue(a.text, "url = \"\\\${feign.client.k.url:}\"" in a.text)
         assertTrue(a.text, "@FeignClient(name = \"old\", url = \"http://old\")" in a.text)
         PsiTestUtil.checkErrorElements(a)
         assertEmpty(plan().groups)

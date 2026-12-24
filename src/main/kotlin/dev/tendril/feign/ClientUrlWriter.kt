@@ -77,7 +77,7 @@ internal object ClientUrlWriter {
         config.forEach { ConfigInsertion.write(project, it.spot, choice.key.key, it.value) }
         val changes = choice.group.clients.mapNotNull { client ->
             val cls = client.cls.element ?: return@mapNotNull null
-            val after = "\${${choice.key.key}}"
+            val after = ClientUrlKeys.placeholder(choice.key.key)
             setUrl(project, cls, after)
             ClientChange(client.className, client.file, client.rawUrl, after)
         }

@@ -2,6 +2,10 @@
 
 All notable changes to Tendril. The section of the version being built becomes the "What's New" text of the plugin.
 
+## [0.23.2]
+### Feign clients
+- Generate Client URLs writes the `url` with an empty default, such as `${feign.client.cash-credit.url:}`. Where the key is missing the application still starts, and the client is called by its name through service discovery.
+
 ## [0.23.1]
 ### Feign clients
 - Generate Client URLs only touches clients without a `url`. Clients of the same name with different urls are no longer a conflict.

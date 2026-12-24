@@ -76,6 +76,9 @@ internal object ClientUrlKeys {
     /** `key` of a text that is exactly `${key}` or `${key:default}`, else null. */
     fun placeholderKey(text: String): String? = WHOLE_PLACEHOLDER.matchEntire(text.trim())?.groupValues?.get(1)
 
+    /** The `url` for [key]. The default is empty: where the key is missing the application starts, and the client goes by its name. */
+    fun placeholder(key: String) = "\${$key:}"
+
     /** `${a.b.name}` -> `a.b.url`; null for anything else. */
     fun sibling(rawName: String): String? =
         placeholderKey(rawName)?.takeIf { it.endsWith(".name") && it.length > ".name".length }?.let { it.removeSuffix("name") + "url" }
@@ -194,7 +197,7 @@ internal object ClientUrlPlanner {
             if (names.size > 1) add("shared by the names ${names.joinToString()}")
             members.map { it.names.distinct() }.firstOrNull { it.size > 1 }?.let { add("the name depends on the profile: ${it.joinToString()}") }
             for (m in modules) testConfigShadowing(project, m)?.let {
-                add("${it.name} in the test resources of ${m.name} replaces the application's own in tests; add the key there too if tests start the application")
+                add("${it.name} in the test resources of ${m.name} replaces the application's own in tests; without the key there the client goes by its name")
             }
         }
         // the url that other clients of the name have, when they agree on it

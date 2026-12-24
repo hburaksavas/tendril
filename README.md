@@ -25,10 +25,10 @@ Clients without a `url` get one that is read from the configuration, under a key
 
 | `name` in the client | Generated `url` |
 |---|---|
-| `${feign.client.cash-credit.name}` | `${feign.client.cash-credit.url}` |
-| `DOMAIN.SUBDOMAIN.cash-credit` | `${feign.client.domain.subdomain.cash-credit.url}` |
+| `${feign.client.cash-credit.name}` | `${feign.client.cash-credit.url:}` |
+| `DOMAIN.SUBDOMAIN.cash-credit` | `${feign.client.domain.subdomain.cash-credit.url:}` |
 
-A client with a `url` calls that address directly, without service discovery or load balancing. An `application.yml` in the test resources replaces the main one in tests, so it needs the key too.
+A client with a `url` calls that address directly, without service discovery or load balancing. The generated `url` has an empty default (the `:` at the end): where the key is missing, the application still starts and the client goes by its `name`, through service discovery. That includes tests whose own `application.yml` replaces the main one.
 
 ## Check Feign contracts
 
