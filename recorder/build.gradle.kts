@@ -90,7 +90,7 @@ springBootLines.forEach { (name, version) ->
         runtime("org.springframework.amqp:spring-rabbit")
         runtime("org.springframework.data:spring-data-redis")
         // the tests read the recorded events with Jackson 2; Spring Boot 4 brings Jackson 3 (the recorder uses neither)
-        runtime("com.fasterxml.jackson.core:jackson-databind:2.19.2")
+        runtime("com.fasterxml.jackson.core:jackson-databind:2.23.1")
     }
     val compat = tasks.register<Test>("test$name") {
         description = "Runs the recorder tests with the libraries of Spring Boot $version."
