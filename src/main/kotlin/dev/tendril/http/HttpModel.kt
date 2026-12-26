@@ -217,7 +217,7 @@ object HttpExecutor {
             .method("PATCH", HttpRequest.BodyPublishers.ofString(request.body.orEmpty()))
         for ((name, value) in request.headers) runCatching { builder.header(name, value) }
         val started = System.nanoTime()
-        val response = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray())
+        val response = client.use { it.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray()) }
         val bytes = response.body()
         val headers = response.headers().map().entries.sortedBy { it.key }.flatMap { (k, vs) -> vs.map { k to it } }
         return HttpResult(response.statusCode(), headers, String(bytes, StandardCharsets.UTF_8), (System.nanoTime() - started) / 1_000_000, bytes.size)

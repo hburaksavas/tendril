@@ -81,9 +81,12 @@ class MockStore(private val project: Project) : Disposable {
 
     fun directory(): Path? = project.basePath?.let { MockFiles.directory(it) }
 
+    /** [directory] with forward slashes; worked out once, as [inMocks] runs for every edit and file event of the IDE. */
+    private val directoryPath: String? by lazy(LazyThreadSafetyMode.PUBLICATION) { directory()?.toString()?.replace('\\', '/') }
+
     /** [path] is the mocks folder, a file in it, or a folder it is in (created or deleted with it). */
     private fun inMocks(path: String): Boolean {
-        val dir = directory()?.toString()?.replace('\\', '/') ?: return false
+        val dir = directoryPath ?: return false
         val p = path.replace('\\', '/')
         return p == dir || p.startsWith("$dir/") || dir.startsWith("$p/")
     }
@@ -183,7 +186,7 @@ class MockStore(private val project: Project) : Disposable {
                     .header("X-Tendril-Token", RecorderSettings.getInstance().token)
                     .POST(HttpRequest.BodyPublishers.ofString(form)).build()
                 val response = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()
-                    .send(request, HttpResponse.BodyHandlers.ofString())
+                    .use { it.send(request, HttpResponse.BodyHandlers.ofString()) }
                 check(response.statusCode() == 200) { response.body().ifBlank { "HTTP ${response.statusCode()}" } }
             }.exceptionOrNull()?.let { "${app.name}: ${it.message}" }
         }

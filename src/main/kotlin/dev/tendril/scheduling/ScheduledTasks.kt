@@ -174,8 +174,9 @@ object ActuatorScheduledTasks {
             .timeout(Duration.ofSeconds(3))
             .header("Accept", "application/json")
             .GET().build()
-        val client = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(800)).build()
-        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+        // polled while the window is open: closing the client ends its thread now instead of at some later GC
+        val response = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(800)).build()
+            .use { it.send(request, HttpResponse.BodyHandlers.ofString()) }
         check(response.statusCode() == 200) { "HTTP ${response.statusCode()}" }
         parse(response.body())
     }

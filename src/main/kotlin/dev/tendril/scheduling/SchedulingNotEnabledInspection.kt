@@ -11,13 +11,13 @@ import com.intellij.openapi.project.Project
 import com.intellij.psi.JavaPsiFacade
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiElementVisitor
-import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.searches.AnnotatedElementsSearch
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
 import com.intellij.uast.UastHintedVisitorAdapter
+import dev.tendril.CodeStructureTracker
 import dev.tendril.beans.addAnnotation
 import org.jetbrains.uast.UMethod
 import org.jetbrains.uast.visitor.AbstractUastNonRecursiveVisitor
@@ -62,7 +62,7 @@ class SchedulingNotEnabledInspection : AbstractBaseUastLocalInspectionTool() {
          * annotation is not on the class path (then this is not a Spring scheduling project to judge).
          */
         fun isEnabled(project: Project): Boolean = CachedValuesManager.getManager(project).getCachedValue(project) {
-            CachedValueProvider.Result.create(compute(project), PsiModificationTracker.getInstance(project))
+            CachedValueProvider.Result.create(compute(project), CodeStructureTracker.getInstance(project))
         }
 
         private fun compute(project: Project): Boolean {

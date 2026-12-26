@@ -25,6 +25,7 @@ import java.nio.file.StandardCopyOption
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /** The port and token the recorder agent uses to reach this IDE; stable across restarts so run configurations stay valid. */
@@ -241,7 +242,7 @@ class RecorderServer : Disposable {
             .header("Content-Type", "application/x-www-form-urlencoded")
             .header("X-Tendril-Token", RecorderSettings.getInstance().token)
             .POST(HttpRequest.BodyPublishers.ofString(body)).build()
-        val response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString())
+        val response = HttpClient.newHttpClient().use { it.send(request, HttpResponse.BodyHandlers.ofString()) }
         // a recorder from before this endpoint answers 404
         check(response.statusCode() != 404) { "Restart the application: its recorder is older than this plugin" }
         check(response.statusCode() == 200) { response.body().ifBlank { "HTTP ${response.statusCode()}" } }
@@ -250,6 +251,7 @@ class RecorderServer : Disposable {
 
     override fun dispose() {
         server?.stop(0)
+        (server?.executor as? ExecutorService)?.shutdownNow() // stop() leaves the threads of its executor running
     }
 
     private val warned = ConcurrentHashMap.newKeySet<String>()

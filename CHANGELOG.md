@@ -2,6 +2,12 @@
 
 All notable changes to Tendril. The section of the version being built becomes the "What's New" text of the plugin.
 
+## [0.24.1]
+### Performance
+- The Recordings window refreshes once for a burst of events and rests while it is hidden.
+- Typing in a method body no longer searches the project for `@EnableScheduling` again.
+- Connections to the running application release their threads at once, and saved service maps of other projects no longer stay in memory.
+
 ## [0.24.0]
 ### Recordings
 - Overview shows request counts, P95 latency, errors and recent durations. Open Analysis to explore Insights, SQL Explorer, Service Map and Channels.

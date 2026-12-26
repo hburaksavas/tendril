@@ -94,6 +94,7 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
     )
 
     private var compact = false
+    private val updateQueued = java.util.concurrent.atomic.AtomicBoolean()
     private val analysis = TrafficPanel(project, this) { event ->
         val pane = panes.getValue(event.kind)
         pane.openFilter("", event)
@@ -155,9 +156,18 @@ internal class RecordingsPanel(private val project: Project) : JPanel(BorderLayo
             }
         }
         add(tabs.component, BorderLayout.CENTER)
-        store.addListener(this) { ApplicationManager.getApplication().invokeLater({ update() }, ModalityState.any()) }
-        // the connection state fades after the application stops, with no event to tell us
-        Timer(5000) { update() }.apply { isRepeats = true; start() }.also { timer -> Disposer.register(this) { timer.stop() } }
+        // a busy application sends many events at once: one refresh on the EDT shows them all
+        store.addListener(this) {
+            if (updateQueued.compareAndSet(false, true)) ApplicationManager.getApplication().invokeLater({
+                updateQueued.set(false) // before reading the store, so a later event queues a refresh of its own
+                update()
+            }, ModalityState.any())
+        }
+        // the connection state fades after the application stops, with no event to tell us; a hidden window catches up when shown
+        addHierarchyListener { e ->
+            if (e.changeFlags and java.awt.event.HierarchyEvent.SHOWING_CHANGED.toLong() != 0L && isShowing) update()
+        }
+        Timer(5000) { if (isShowing) update() }.apply { isRepeats = true; start() }.also { timer -> Disposer.register(this) { timer.stop() } }
         update()
     }
 

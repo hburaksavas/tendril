@@ -225,12 +225,12 @@ private fun requestActuator(address: String, complete: (Result<JsonObject>) -> U
 }
 
 private fun getActuator(address: String): JsonObject {
-    val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()
     val request = HttpRequest.newBuilder(URI.create(address))
         .timeout(Duration.ofSeconds(15))
         .header("Accept", "application/vnd.spring-boot.actuator.v3+json, application/json")
         .GET().build()
-    val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+    val response = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()
+        .use { it.send(request, HttpResponse.BodyHandlers.ofString()) }
     // /health answers 503 when DOWN but still carries the JSON we want to show
     if (response.statusCode() != 200 && response.statusCode() != 503) throw HttpStatus(response.statusCode())
     return JsonParser.parseString(response.body()).asJsonObject

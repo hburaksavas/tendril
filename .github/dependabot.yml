@@ -4,6 +4,15 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    ignore:
+      # The plugin runs on the Kotlin standard library of the IDE (kotlin.stdlib.default.dependency=false), so the
+      # compiler moves together with the oldest IDE it supports (sinceBuild), by hand.
+      - dependency-name: "org.jetbrains.kotlin.jvm"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # The recorder is compiled against Spring Boot 3 on purpose; the newest line is covered by springBootLines
+      # in recorder/build.gradle.kts.
+      - dependency-name: "org.springframework.boot:spring-boot-dependencies"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

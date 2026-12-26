@@ -43,7 +43,7 @@ object ActuatorLoggers {
             .timeout(Duration.ofSeconds(10))
             .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body)).build()
-        val status = client(3000).send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
+        val status = client(3000).use { it.send(request, HttpResponse.BodyHandlers.discarding()).statusCode() }
         if (status !in 200..299) throw IllegalStateException("HTTP $status")
     }
 

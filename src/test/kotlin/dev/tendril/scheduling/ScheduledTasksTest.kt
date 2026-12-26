@@ -177,6 +177,46 @@ class ScheduledTasksTest : SpringTestCase() {
         myFixture.checkHighlighting()
     }
 
+    fun `test scheduling stays known while a method body is edited and follows the annotation`() {
+        addSchedulingStubs()
+        val config = myFixture.addClass(
+            "package app; @org.springframework.scheduling.annotation.EnableScheduling public class Config { int f() { return 1; } }",
+        ).containingFile
+        assertTrue(SchedulingNotEnabledInspection.isEnabled(project))
+        val structure = dev.tendril.CodeStructureTracker.getInstance(project)
+        fun replace(old: String, new: String) = com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project) {
+            val documents = com.intellij.psi.PsiDocumentManager.getInstance(project)
+            val document = documents.getDocument(config)!!
+            val at = document.text.indexOf(old)
+            document.replaceString(at, at + old.length, new)
+            documents.commitAllDocuments()
+        }
+        val before = structure.modificationCount
+        replace("return 1", "return 2")
+        assertEquals(before, structure.modificationCount) // the cached answer is kept
+        assertTrue(SchedulingNotEnabledInspection.isEnabled(project))
+        replace("@org.springframework.scheduling.annotation.EnableScheduling ", "")
+        assertFalse(SchedulingNotEnabledInspection.isEnabled(project))
+    }
+
+    fun `test polling the actuator leaves no HTTP client threads behind`() {
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0)
+        server.createContext("/") { exchange ->
+            val body = "{\"cron\":[]}".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        fun clientThreads() = Thread.getAllStackTraces().keys.filter { "SelectorManager" in it.name }.toSet()
+        try {
+            val before = clientThreads()
+            repeat(10) { assertTrue(ActuatorScheduledTasks.fetch("http://127.0.0.1:${server.address.port}").isSuccess) }
+            assertEmpty(clientThreads() - before)
+        } finally {
+            server.stop(0)
+        }
+    }
+
     private fun pointer() = com.intellij.psi.SmartPointerManager.createPointer<com.intellij.psi.PsiElement>(
         myFixture.addClass("package x; class P {}"),
     )

@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.lang.ref.SoftReference
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -31,8 +32,11 @@ object ServiceMapStore {
     private val gson = GsonBuilder().create()
     private val log = logger<ServiceMapStore>()
 
-    /** The last snapshot read from each file, with the time the file was written: an inspection asks for it often. */
-    private val parsed = ConcurrentHashMap<Path, Pair<Long, ProjectSnapshot>>()
+    /**
+     * The last snapshot read from each file, with the time the file was written: an inspection asks for it often.
+     * Held softly: a snapshot can be large and outlives the projects that asked for it, and the file is there to read again.
+     */
+    private val parsed = ConcurrentHashMap<Path, Pair<Long, SoftReference<ProjectSnapshot>>>()
 
     var directory: Path = Path.of(System.getProperty("user.home"), ".tendril", "service-map")
 
@@ -61,10 +65,10 @@ object ServiceMapStore {
     fun read(projectPath: String): ProjectSnapshot? {
         val file = fileOf(projectPath)
         val saved = runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrNull() ?: return null
-        parsed[file]?.takeIf { it.first == saved }?.let { return it.second }
+        parsed[file]?.takeIf { it.first == saved }?.second?.get()?.let { return it }
         val snapshot = runCatching { gson.fromJson(Files.readString(file), ProjectSnapshot::class.java) }.getOrNull()
             ?.takeIf { it.version == ProjectSnapshot.VERSION && it.apps != null && it.endpoints != null && it.feign != null }
-        if (snapshot != null) parsed[file] = saved to snapshot
+        if (snapshot != null) parsed[file] = saved to SoftReference(snapshot)
         return snapshot
     }
 }
