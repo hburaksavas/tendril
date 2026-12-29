@@ -1,6 +1,5 @@
 package dev.tendril.config
 
-import com.intellij.lang.properties.psi.PropertiesFile
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.project.Project
@@ -11,15 +10,11 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
-import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
 import com.intellij.psi.util.PsiModificationTracker
-import com.intellij.psi.util.PsiTreeUtil
-import org.jetbrains.yaml.psi.YAMLFile
-import org.jetbrains.yaml.psi.YAMLKeyValue
 
 /**
  * Files that `spring.config.import` brings in, so that their keys take part in completion, navigation, inspections and
@@ -111,7 +106,7 @@ object ConfigImports {
             val file = queue.removeFirst()
             if (!seen.add(file)) continue
             val psi = psiManager.findFile(file) ?: continue
-            for (entry in importEntries(psi)) {
+            for (entry in ConfigNavigation.fileEntries(psi)[IMPORT_KEY].orEmpty()) {
                 val profile = ConfigProfiles.ownProfileOf(entry) ?: inherited[file]
                 for (location in ConfigProfiles.valuesOf(entry)) {
                     for ((target, isTree) in resolve(project, location, file)) {
@@ -136,14 +131,6 @@ object ConfigImports {
     }
 
     /** The `spring.config.import` entries of a yml or properties file. */
-    private fun importEntries(psi: PsiFile): List<PsiElement> = when (psi) {
-        is YAMLFile -> PsiTreeUtil.findChildrenOfType(psi, YAMLKeyValue::class.java)
-            .filter { MetadataIndex.normalize(ConfigNavigation.yamlPath(it)) == IMPORT_KEY }
-        is PropertiesFile -> psi.properties.filter { p -> p.unescapedKey?.let { MetadataIndex.normalize(it) } == IMPORT_KEY }
-            .map { it.psiElement }
-        else -> emptyList()
-    }
-
     /** `extra.yml` -> `extra-dev.yml` and the other profile variants next to it. */
     private fun profileVariants(file: VirtualFile): List<Pair<VirtualFile, String>> {
         val base = file.nameWithoutExtension

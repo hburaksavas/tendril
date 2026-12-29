@@ -2,6 +2,12 @@
 
 All notable changes to Tendril. The section of the version being built becomes the "What's New" text of the plugin.
 
+## [0.24.2]
+### Performance
+- Editing YAML or properties files reuses keys from unchanged files for navigation and Spring config imports.
+- Config lookups reuse module dependencies until the project structure changes.
+- Editing pom.xml no longer triggers a service map rebuild or a fresh search for enum message keys.
+
 ## [0.24.1]
 ### Performance
 - The Recordings window refreshes once for a burst of events and rests while it is hidden.

@@ -18,6 +18,7 @@ import com.intellij.psi.PsiTreeChangeAdapter
 import com.intellij.psi.PsiTreeChangeEvent
 import com.intellij.psi.PsiWhiteSpace
 import com.intellij.psi.impl.PsiTreeChangeEventImpl
+import com.intellij.psi.util.PsiModificationTracker
 
 /**
  * Counts changes to the *declarations* in Java and Kotlin code (classes, members, annotations, signatures), and
@@ -31,6 +32,11 @@ import com.intellij.psi.impl.PsiTreeChangeEventImpl
  */
 @Service(Service.Level.PROJECT)
 class CodeStructureTracker(private val project: Project) : ModificationTracker, Disposable {
+    // Body-sensitive searches must see edits inside methods, but unrelated XML edits
+    // (including pom.xml before a Maven sync) do not change JVM call sites.
+    val jvmEdits: ModificationTracker = PsiModificationTracker.getInstance(project)
+        .forLanguages { it.id == "JAVA" || it.id == "kotlin" || it.id == "Groovy" }
+
     private val own = SimpleModificationTracker()
 
     init {

@@ -53,7 +53,8 @@ object ServiceSnapshots {
     fun live(project: Project): ProjectSnapshot =
         CachedValuesManager.getManager(project).getCachedValue(project) {
             CachedValueProvider.Result.create(
-                build(project), PsiModificationTracker.getInstance(project), CodeStructureTracker.getInstance(project),
+                build(project), CodeStructureTracker.getInstance(project).jvmEdits, *structure(project),
+                com.intellij.openapi.vfs.VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS,
             )
         }
 

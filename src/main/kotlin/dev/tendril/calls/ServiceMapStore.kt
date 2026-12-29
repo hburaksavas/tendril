@@ -102,7 +102,7 @@ class ServiceMapExporter(private val project: Project, private val cs: Coroutine
         val structure = CodeStructureTracker.getInstance(project).modificationCount +
             psi.forLanguage(org.jetbrains.yaml.YAMLLanguage.INSTANCE).modificationCount +
             psi.forLanguage(com.intellij.lang.properties.PropertiesLanguage.INSTANCE).modificationCount
-        val code = psi.modificationCount
+        val code = CodeStructureTracker.getInstance(project).jvmEdits.modificationCount
         if (code == savedCode && structure == savedStructure) return
         val now = System.currentTimeMillis()
         if (structure == savedStructure && now - savedAt < BODY_PERIOD) return

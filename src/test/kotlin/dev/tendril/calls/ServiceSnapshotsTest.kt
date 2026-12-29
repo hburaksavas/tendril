@@ -101,6 +101,25 @@ class ServiceSnapshotsTest : KotlinSpringTestCase() {
         assertEquals("create", FindServiceCallsAction.serviceMethodAt(feign, feign.text.indexOf("create"))?.name)
     }
 
+    fun `test POM text edits reuse the snapshot but method edits refresh it`() {
+        val pom = myFixture.addFileToProject("pom.xml", "<project><version>1</version></project>")
+        val code = myFixture.addFileToProject("Example.java", "class Example { int f() { return 1; } }")
+        val manager = com.intellij.psi.PsiDocumentManager.getInstance(project)
+        fun edit(file: com.intellij.psi.PsiFile) {
+            com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project) {
+                val doc = manager.getDocument(file)!!
+                val offset = doc.text.indexOf('1')
+                doc.replaceString(offset, offset + 1, "2")
+                manager.commitDocument(doc)
+            }
+        }
+        val before = ServiceSnapshots.live(project)
+        edit(pom)
+        assertSame(before, ServiceSnapshots.live(project))
+        edit(code)
+        assertNotSame(before, ServiceSnapshots.live(project))
+    }
+
     fun `test a snapshot survives the store`() {
         val dir = Files.createTempDirectory("service-map")
         val previous = ServiceMapStore.directory

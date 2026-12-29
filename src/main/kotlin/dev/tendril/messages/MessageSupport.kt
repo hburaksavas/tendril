@@ -31,7 +31,7 @@ import com.intellij.psi.search.UsageSearchContext
 import com.intellij.psi.search.searches.ReferencesSearch
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
-import com.intellij.psi.util.PsiModificationTracker
+import dev.tendril.CodeStructureTracker
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.xml.XmlAttributeValue
 import com.intellij.uast.UastHintedVisitorAdapter
@@ -116,7 +116,7 @@ internal object MessageKeyPositions {
         val parameter = constructor?.parameterList?.parameters?.getOrNull(index) ?: return false
         val source = parameter.navigationElement
         return CachedValuesManager.getCachedValue(source) {
-            CachedValueProvider.Result.create(computeCarriesKey(source), PsiModificationTracker.MODIFICATION_COUNT)
+            CachedValueProvider.Result.create(computeCarriesKey(source), *messageDependencies(source.project))
         }
     }
 
@@ -139,6 +139,11 @@ internal object MessageKeyPositions {
         return carriers.any { carrier -> ReferencesSearch.search(carrier, scope).anyMatch { isMessageArgument(it.element) } }
     }
 
+    private fun messageDependencies(project: Project): Array<Any> {
+        val tracker = CodeStructureTracker.getInstance(project)
+        return arrayOf(tracker, tracker.jvmEdits)
+    }
+
     /** The files that name a message call, from the word index. */
     private fun messageFiles(project: Project): Collection<VirtualFile> = CachedValuesManager.getManager(project).getCachedValue(project) {
         val found = LinkedHashSet<VirtualFile>()
@@ -147,7 +152,7 @@ internal object MessageKeyPositions {
                 GlobalSearchScope.projectScope(project), UsageSearchContext.IN_CODE, true, word,
             ) { found.add(it); true }
         }
-        CachedValueProvider.Result.create(found, PsiModificationTracker.MODIFICATION_COUNT)
+        CachedValueProvider.Result.create(found, *messageDependencies(project))
     }
 
     /** [element] is (part of) the first argument of a message call: `getMessage(code.getKey(), ...)`. */

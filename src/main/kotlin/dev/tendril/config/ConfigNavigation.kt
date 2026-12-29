@@ -8,6 +8,7 @@ import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.openapi.roots.ProjectRootModificationTracker
 import com.intellij.psi.util.CachedValueProvider
@@ -19,7 +20,12 @@ import org.jetbrains.yaml.psi.YAMLKeyValue
 
 object ModuleContext {
     /** [module] plus everything it depends on, transitively (what is on its classpath). */
-    fun withDependencies(module: Module): Set<Module> {
+    fun withDependencies(module: Module): Set<Module> =
+        CachedValuesManager.getManager(module.project).getCachedValue(module) {
+            CachedValueProvider.Result.create(dependencies(module), ProjectRootModificationTracker.getInstance(module.project))
+        }
+
+    private fun dependencies(module: Module): Set<Module> {
         val seen = LinkedHashSet<Module>()
         val queue = ArrayDeque(listOf(module))
         while (queue.isNotEmpty()) {
@@ -31,9 +37,10 @@ object ModuleContext {
 
     /** [module] plus every module that depends on it, transitively (the applications that include it). */
     fun withDependents(module: Module): Set<Module> =
-        LinkedHashSet<Module>().apply {
-            add(module)
-            addAll(ModuleUtilCore.getAllDependentModules(module))
+        CachedValuesManager.getManager(module.project).getCachedValue(module) {
+            val modules = linkedSetOf(module)
+            modules.addAll(ModuleUtilCore.getAllDependentModules(module))
+            CachedValueProvider.Result.create(modules, ProjectRootModificationTracker.getInstance(module.project))
         }
 }
 
@@ -117,12 +124,11 @@ object ConfigNavigation {
             )
         }
 
-    private fun buildKeyIndex(project: Project): Map<String, List<PsiElement>> {
-        val psiManager = PsiManager.getInstance(project)
-        val index = LinkedHashMap<String, MutableList<PsiElement>>()
-
-        for (vf in SpringFiles.appConfigFiles(project)) {
-            when (val psi = psiManager.findFile(vf)) {
+    // Import discovery and navigation share one PSI traversal per file revision.
+    internal fun fileEntries(psi: PsiFile): Map<String, List<PsiElement>> =
+        CachedValuesManager.getCachedValue(psi) {
+            val index = LinkedHashMap<String, MutableList<PsiElement>>()
+            when (psi) {
                 is YAMLFile -> PsiTreeUtil.findChildrenOfType(psi, YAMLKeyValue::class.java).forEach {
                     index.getOrPut(MetadataIndex.normalize(yamlPath(it))) { mutableListOf() }.add(it)
                 }
@@ -130,6 +136,19 @@ object ConfigNavigation {
                     val key = p.unescapedKey ?: return@forEach
                     index.getOrPut(MetadataIndex.normalize(key)) { mutableListOf() }.add(p.psiElement)
                 }
+            }
+            CachedValueProvider.Result.create(index, psi)
+        }
+
+    private fun buildKeyIndex(project: Project): Map<String, List<PsiElement>> {
+        val psiManager = PsiManager.getInstance(project)
+        val index = LinkedHashMap<String, MutableList<PsiElement>>()
+
+        for (vf in SpringFiles.appConfigFiles(project)) {
+            com.intellij.openapi.progress.ProgressManager.checkCanceled()
+            val file = psiManager.findFile(vf) ?: continue
+            for ((key, entries) in fileEntries(file)) {
+                index.getOrPut(key) { mutableListOf() }.addAll(entries)
             }
         }
         // `spring.config.import=configtree:...`: each file is a key, its content the value

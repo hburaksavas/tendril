@@ -7,6 +7,23 @@ import org.jetbrains.yaml.psi.YAMLKeyValue
 
 class ConfigNavigationTest : SpringTestCase() {
 
+    fun `test editing one config reuses other files and refreshes changed keys`() {
+        val stable = myFixture.addFileToProject("application-dev.yml", "app.host: localhost")
+        val edited = myFixture.addFileToProject("application.yml", "app.port: 80")
+        val before = ConfigNavigation.fileEntries(stable)
+        assertTrue(ConfigNavigation.allEntries(project).containsKey("app.port"))
+        val manager = com.intellij.psi.PsiDocumentManager.getInstance(project)
+        com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(project) {
+            val document = manager.getDocument(edited)!!
+            document.setText("app.timeout: 10")
+            manager.commitDocument(document)
+        }
+        val after = ConfigNavigation.allEntries(project)
+        assertFalse(after.containsKey("app.port"))
+        assertTrue(after.containsKey("app.timeout"))
+        assertSame(before, ConfigNavigation.fileEntries(stable))
+    }
+
     private fun feign(annotation: String) = myFixture.addClass(
         """
         package app;
