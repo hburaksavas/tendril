@@ -1,6 +1,6 @@
 package dev.tendril.calls
 
-import com.intellij.lang.properties.PropertiesLanguage
+import dev.tendril.config.ConfigPerformance
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.progress.ProgressManager
@@ -20,7 +20,6 @@ import com.intellij.psi.search.searches.OverridingMethodsSearch
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
 import com.intellij.psi.util.InheritanceUtil
-import com.intellij.psi.util.PsiModificationTracker
 import dev.tendril.CodeStructureTracker
 import dev.tendril.contracts.Contract
 import dev.tendril.contracts.ContractReader
@@ -35,7 +34,6 @@ import org.jetbrains.uast.UCallableReferenceExpression
 import org.jetbrains.uast.UMethod
 import org.jetbrains.uast.toUElementOfType
 import org.jetbrains.uast.visitor.AbstractUastVisitor
-import org.jetbrains.yaml.YAMLLanguage
 import java.util.concurrent.ConcurrentHashMap
 
 /** Builds the [ProjectSnapshot] of an open project from its PSI. */
@@ -54,7 +52,6 @@ object ServiceSnapshots {
         CachedValuesManager.getManager(project).getCachedValue(project) {
             CachedValueProvider.Result.create(
                 build(project), CodeStructureTracker.getInstance(project).jvmEdits, *structure(project),
-                com.intellij.openapi.vfs.VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS,
             )
         }
 
@@ -160,9 +157,9 @@ object ServiceSnapshots {
         }
 
     /** Changes with the declarations in the code and with the config files, not with method bodies. */
-    private fun structure(project: Project): Array<Any> = PsiModificationTracker.getInstance(project).let {
-        arrayOf(CodeStructureTracker.getInstance(project), it.forLanguage(YAMLLanguage.INSTANCE), it.forLanguage(PropertiesLanguage.INSTANCE))
-    }
+    private fun structure(project: Project): Array<Any> =
+        arrayOf(CodeStructureTracker.getInstance(project), ConfigPerformance.get(project).spring,
+            com.intellij.openapi.vfs.VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS)
 
     /**
      * The endpoints of an open project without the Feign calls they make, which takes reading every method body. A

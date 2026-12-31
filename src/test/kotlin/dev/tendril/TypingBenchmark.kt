@@ -155,6 +155,19 @@ class TypingBenchmark : SpringTestCase() {
             )
             myFixture.enableInspections(dev.tendril.config.UnknownYamlKeyInspection(), dev.tendril.config.UnusedYamlKeyInspection())
             measure("application.yml value, own keys", config, "host50", { "host50x$it" })
+            // Report the deferred work separately so moving work off the typing path
+            // cannot hide a slow inspection after the user pauses.
+            val performance = dev.tendril.config.ConfigPerformance.get(project)
+            com.intellij.testFramework.PlatformTestUtil.waitWithEventsDispatching(
+                "Config checks stayed deferred", { !performance.isPending(config) && performance.allow(config, true, true) }, 5,
+            )
+            // The test fixture can reuse a completed highlighting pass. Force a full
+            // pass here to measure the work separately from the debounce interval.
+            com.intellij.codeInsight.daemon.DaemonCodeAnalyzer.getInstance(project).restart(config, "Idle benchmark")
+            val idle = System.nanoTime()
+            myFixture.doHighlighting()
+            out.append(String.format("after typing stopped: %.0f ms%n", (System.nanoTime() - idle) / 1e6))
+            out.append(performance.summary()).append('\n')
             val keys = (1..120).flatMap { listOf("feign.client.s$it.name", "feign.client.s$it.address") }
             blocked("application.yml, own keys", config, { "      k$it: v\n" }, "    s120:") { keys.forEach { dev.tendril.config.ConfigUsages.isRead(project, it) } }
         } finally {

@@ -15,6 +15,14 @@ class ProjectConfigScan(val properties: List<SpringProperty>, val sources: List<
     val byKey: Map<String, List<PsiElement>> =
         sources.groupBy({ MetadataIndex.normalize(it.key) }, { it.element })
 
+    private val sortedKeys by lazy { java.util.TreeSet(byKey.keys) }
+
+    fun consumes(key: String): Boolean {
+        if (key in byKey) return true
+        val prefix = "$key."
+        return sortedKeys.ceiling(prefix)?.startsWith(prefix) == true
+    }
+
     /** Code element -> keys it consumes. */
     val keysByElement: Map<PsiElement, List<String>> = sources.groupBy({ it.element }, { it.key })
 }

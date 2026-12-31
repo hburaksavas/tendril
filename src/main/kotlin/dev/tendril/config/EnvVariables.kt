@@ -190,8 +190,8 @@ object EnvKeys {
             val firstSegments = byFlat.values.flatten().mapTo(HashSet()) { MetadataIndex.normalize(it).substringBefore('.') }
             CachedValueProvider.Result.create(
                 Index(byFlat, containers, firstSegments),
-                PsiModificationTracker.getInstance(project).forLanguage(org.jetbrains.yaml.YAMLLanguage.INSTANCE),
-                PsiModificationTracker.getInstance(project).forLanguage(com.intellij.lang.properties.PropertiesLanguage.INSTANCE),
+                ConfigPerformance.get(project).spring,
+                com.intellij.openapi.vfs.VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS,
                 dev.tendril.CodeStructureTracker.getInstance(project),
                 ProjectRootModificationTracker.getInstance(project),
             )

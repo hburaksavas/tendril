@@ -1,5 +1,6 @@
 package dev.tendril.calls
 
+import dev.tendril.config.ConfigPerformance
 import com.google.gson.GsonBuilder
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.components.Service
@@ -8,7 +9,6 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.openapi.util.SystemInfo
-import com.intellij.psi.util.PsiModificationTracker
 import dev.tendril.CodeStructureTracker
 import dev.tendril.endpoints.EndpointScanner
 import dev.tendril.feign.FeignScanner
@@ -97,11 +97,9 @@ class ServiceMapExporter(private val project: Project, private val cs: Coroutine
 
     private suspend fun exportIfChanged() {
         if (project.isDisposed || project.basePath == null) return
-        val psi = PsiModificationTracker.getInstance(project)
         // the config files hold the ports and the addresses
         val structure = CodeStructureTracker.getInstance(project).modificationCount +
-            psi.forLanguage(org.jetbrains.yaml.YAMLLanguage.INSTANCE).modificationCount +
-            psi.forLanguage(com.intellij.lang.properties.PropertiesLanguage.INSTANCE).modificationCount
+            ConfigPerformance.get(project).spring.modificationCount
         val code = CodeStructureTracker.getInstance(project).jvmEdits.modificationCount
         if (code == savedCode && structure == savedStructure) return
         val now = System.currentTimeMillis()

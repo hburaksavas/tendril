@@ -44,6 +44,26 @@ class TendrilConfigurableTest : SpringTestCase() {
         assertFalse(configurable.isModified)
     }
 
+    fun `test performance settings apply and reset independently`() {
+        try {
+            configurable.checkUnknown.isSelected = false
+            configurable.autoPerformance.isSelected = false
+            assertTrue(configurable.isModified)
+            configurable.apply()
+            assertFalse(state.checkUnknown)
+            assertTrue(state.checkUnused)
+            assertFalse(state.autoPerformance)
+            configurable.checkUnused.isSelected = false
+            configurable.reset()
+            assertTrue(configurable.checkUnused.isSelected)
+            assertFalse(configurable.isModified)
+        } finally {
+            state.checkUnknown = true
+            state.checkUnused = true
+            state.autoPerformance = true
+        }
+    }
+
     fun `test applying ignored keys stores them and makes the inspection skip them`() {
         configurable.ignoredKeys.add("jwt")
         assertTrue(configurable.isModified)

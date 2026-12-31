@@ -5,7 +5,6 @@ import com.intellij.psi.PsiElement
 import com.intellij.openapi.roots.ProjectRootModificationTracker
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
-import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.yaml.psi.YAMLDocument
 import org.jetbrains.yaml.psi.YAMLKeyValue
@@ -121,11 +120,10 @@ object ConfigProfiles {
      */
     fun knownProfiles(project: Project): Set<String> =
         CachedValuesManager.getManager(project).getCachedValue(project) {
-            val tracker = PsiModificationTracker.getInstance(project)
             CachedValueProvider.Result.create(
                 scanProfiles(project),
-                tracker.forLanguage(org.jetbrains.yaml.YAMLLanguage.INSTANCE),
-                tracker.forLanguage(com.intellij.lang.properties.PropertiesLanguage.INSTANCE),
+                ConfigPerformance.get(project).spring,
+                com.intellij.openapi.vfs.VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS,
                 ProjectRootModificationTracker.getInstance(project),
             )
         }

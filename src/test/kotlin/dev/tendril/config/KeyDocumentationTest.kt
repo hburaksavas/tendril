@@ -107,6 +107,20 @@ class KeyDocumentationTest : SpringTestCase() {
         assertEquals(listOf("feature.gamma"), descriptions().filter { it.startsWith("Unknown") }.map { it.substringAfter("'").substringBefore("'") })
     }
 
+    fun `test warnings return after editing a known key into a typo`() {
+        bootMetadata()
+        myFixture.enableInspections(UnknownYamlKeyInspection())
+        val file = myFixture.configureByText("application.yml", "server.port<caret>: 8080")
+        assertFalse(descriptions().any { it.startsWith("Unknown Spring Boot property") })
+        myFixture.type("x")
+        com.intellij.psi.PsiDocumentManager.getInstance(project).commitAllDocuments()
+        val stats = ConfigPerformance.get(project)
+        com.intellij.testFramework.PlatformTestUtil.waitWithEventsDispatching(
+            "Inspection never resumed", { !stats.isPending(file) && stats.allow(file, true, true) }, 5,
+        )
+        assertTrue(descriptions().any { it.startsWith("Unknown Spring Boot property 'server.portx'") })
+    }
+
     fun `test a custom key that no code reads is reported`() {
         bootMetadata()
         TendrilSettings.getInstance(project).ignore("legacy")

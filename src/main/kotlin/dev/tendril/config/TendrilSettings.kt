@@ -16,6 +16,9 @@ import com.intellij.openapi.util.SimpleModificationTracker
 class TendrilSettings : PersistentStateComponent<TendrilSettings.State> {
 
     class State {
+        var autoPerformance = true
+        var checkUnknown = true
+        var checkUnused = true
         var ignoredKeys: MutableList<String> = mutableListOf()
 
         /** Feign service name -> base URL, for clients that only declare a name (resolved by discovery at runtime). */

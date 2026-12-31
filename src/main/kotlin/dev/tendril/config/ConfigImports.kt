@@ -14,7 +14,6 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
-import com.intellij.psi.util.PsiModificationTracker
 
 /**
  * Files that `spring.config.import` brings in, so that their keys take part in completion, navigation, inspections and
@@ -58,11 +57,9 @@ object ConfigImports {
     /** Cached until a config file, the project structure or the file tree changes. Needs a read action. */
     fun of(project: Project): Imports =
         CachedValuesManager.getManager(project).getCachedValue(project) {
-            val tracker = PsiModificationTracker.getInstance(project)
             CachedValueProvider.Result.create(
                 compute(project),
-                tracker.forLanguage(org.jetbrains.yaml.YAMLLanguage.INSTANCE),
-                tracker.forLanguage(com.intellij.lang.properties.PropertiesLanguage.INSTANCE),
+                ConfigPerformance.get(project).spring,
                 ProjectRootModificationTracker.getInstance(project),
                 VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS,
             )
@@ -105,6 +102,7 @@ object ConfigImports {
         while (queue.isNotEmpty()) {
             val file = queue.removeFirst()
             if (!seen.add(file)) continue
+            com.intellij.openapi.progress.ProgressManager.checkCanceled()
             val psi = psiManager.findFile(file) ?: continue
             for (entry in ConfigNavigation.fileEntries(psi)[IMPORT_KEY].orEmpty()) {
                 val profile = ConfigProfiles.ownProfileOf(entry) ?: inherited[file]
@@ -127,6 +125,7 @@ object ConfigImports {
                 }
             }
         }
+        ConfigPerformance.get(project).watch(files.keys, trees.keys, seen.size)
         return Imports(files, trees)
     }
 

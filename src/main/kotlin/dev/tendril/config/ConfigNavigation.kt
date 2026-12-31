@@ -13,7 +13,6 @@ import com.intellij.psi.PsiManager
 import com.intellij.openapi.roots.ProjectRootModificationTracker
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
-import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.yaml.psi.YAMLFile
 import org.jetbrains.yaml.psi.YAMLKeyValue
@@ -114,11 +113,9 @@ object ConfigNavigation {
     private fun keyIndex(project: Project): Map<String, List<PsiElement>> =
         CachedValuesManager.getManager(project).getCachedValue(project) {
             // The index only reads yml / properties files, so Java edits must not rebuild it.
-            val tracker = PsiModificationTracker.getInstance(project)
             CachedValueProvider.Result.create(
-                buildKeyIndex(project),
-                tracker.forLanguage(org.jetbrains.yaml.YAMLLanguage.INSTANCE),
-                tracker.forLanguage(com.intellij.lang.properties.PropertiesLanguage.INSTANCE),
+                measuredIndex(project),
+                ConfigPerformance.get(project).spring,
                 ProjectRootModificationTracker.getInstance(project),
                 com.intellij.openapi.vfs.VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS, // files of a config tree
             )
@@ -139,6 +136,15 @@ object ConfigNavigation {
             }
             CachedValueProvider.Result.create(index, psi)
         }
+
+    private fun measuredIndex(project: Project): Map<String, List<PsiElement>> {
+        val stats = ConfigPerformance.get(project)
+        val start = System.nanoTime()
+        return buildKeyIndex(project).also {
+            stats.builds.incrementAndGet()
+            stats.buildNanos.addAndGet(System.nanoTime() - start)
+        }
+    }
 
     private fun buildKeyIndex(project: Project): Map<String, List<PsiElement>> {
         val psiManager = PsiManager.getInstance(project)

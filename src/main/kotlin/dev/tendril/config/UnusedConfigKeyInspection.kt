@@ -5,7 +5,6 @@ import com.intellij.codeInspection.LocalQuickFix
 import com.intellij.codeInspection.ProblemDescriptor
 import com.intellij.codeInspection.ProblemHighlightType
 import com.intellij.codeInspection.ProblemsHolder
-import com.intellij.lang.properties.PropertiesLanguage
 import com.intellij.lang.properties.psi.Property
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.progress.ProgressManager
@@ -29,7 +28,6 @@ import com.intellij.psi.util.InheritanceUtil
 import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.util.PsiUtil
-import org.jetbrains.yaml.YAMLLanguage
 import org.jetbrains.yaml.psi.YAMLKeyValue
 import org.jetbrains.yaml.psi.YAMLMapping
 import java.util.concurrent.ConcurrentHashMap
@@ -49,13 +47,13 @@ object ConfigUsages {
 
     /** The project scan: [key] itself, a key below it, or a map / collection field above it. */
     fun isReadByScan(project: Project, key: String): Boolean {
-        val byKey = ConfigMetadata.ownScan(project).byKey
+        val scan = ConfigMetadata.ownScan(project)
         val norm = MetadataIndex.normalize(key)
-        if (byKey.keys.any { it == norm || it.startsWith("$norm.") }) return true
+        if (scan.consumes(norm)) return true
         var parent = norm
         while ('.' in parent) {
             parent = parent.substringBeforeLast('.')
-            if (byKey[parent].orEmpty().any { isContainer(it) }) return true
+            if (scan.byKey[parent].orEmpty().any { isContainer(it) }) return true
         }
         return false
     }
@@ -67,42 +65,69 @@ object ConfigUsages {
     }
 
     private val CONFIG_EXTENSIONS = setOf("yml", "yaml", "properties")
+    private val CODE_LANGUAGES = setOf("JAVA", "kotlin", "Groovy", "XML")
 
-    /**
-     * Asked for every key of a config file each time the file changes. What code and XML say is remembered until they
-     * change; config files are read again, but each only once per change of its own.
-     */
+    private data class Usage(val revision: Long, val code: Boolean, val readers: Set<VirtualFile>) {
+        val read get() = code || readers.isNotEmpty()
+    }
+
+    // A key's definition is not a read. Retain only actual readers and update their
+    // membership for files edited since the last query, including newly added references.
     private fun isInText(project: Project, key: String): Boolean {
-        val words = key.split(WORD_SEPARATORS).filter { it.length >= 2 }.toSet()
-        if (words.isEmpty()) return false
-        val norm = MetadataIndex.normalize(key)
-        val inCode = CachedValuesManager.getManager(project).getCachedValue(project) {
+        val stats = ConfigPerformance.get(project)
+        val cache = CachedValuesManager.getManager(project).getCachedValue(project) {
             CachedValueProvider.Result.create(
-                ConcurrentHashMap<String, Boolean>(),
-                PsiModificationTracker.getInstance(project).forLanguages { it != YAMLLanguage.INSTANCE && it != PropertiesLanguage.INSTANCE },
+                ConcurrentHashMap<String, Usage>(),
+                PsiModificationTracker.getInstance(project).forLanguages { it.id in CODE_LANGUAGES },
                 ProjectRootModificationTracker.getInstance(project),
                 DumbService.getInstance(project).modificationTracker,
                 VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS,
+                stats.generation,
             )
         }
-        return inCode.getOrPut(key) { anyFile(project, words, READER_EXTENSIONS - CONFIG_EXTENSIONS) { codeReads(it, norm) } } ||
-            anyFile(project, words, CONFIG_EXTENSIONS) { norm in configValues(it) }
-    }
-
-    /** True when [test] holds for a file with one of [extensions] that has all [words] in it. */
-    private fun anyFile(project: Project, words: Set<String>, extensions: Set<String>, test: (PsiFile) -> Boolean): Boolean {
-        val candidates = mutableListOf<VirtualFile>()
-        CacheManager.getInstance(project).processVirtualFilesWithAllWords(
-            words, UsageSearchContext.ANY, GlobalSearchScope.projectScope(project), false,
-        ) { file ->
-            if (file.extension?.lowercase() in extensions) candidates += file
-            true
+        val previous = cache[key]
+        if (previous != null) {
+            stats.reused.incrementAndGet()
+            if (previous.code || previous.revision == stats.revision) return previous.read
         }
-        val psiManager = PsiManager.getInstance(project)
-        return candidates.any { file ->
+        val norm = MetadataIndex.normalize(key)
+        val manager = PsiManager.getInstance(project)
+        val scope = GlobalSearchScope.projectScope(project)
+        fun reads(file: VirtualFile): Boolean {
             ProgressManager.checkCanceled()
-            psiManager.findFile(file)?.let(test) == true
+            return manager.findFile(file)?.let { norm in configValues(it) } == true
         }
+        val usage = if (previous != null) {
+            var readers = previous.readers
+            for ((file, revision) in stats.changedFiles) {
+                if (revision <= previous.revision) continue
+                val read = file.isValid && scope.contains(file) && reads(file)
+                if (read != (file in readers)) readers = if (read) readers + file else readers - file
+            }
+            Usage(stats.revision, false, readers)
+        } else {
+            val words = key.split(WORD_SEPARATORS).filter { it.length >= 2 }.toSet()
+            if (words.isEmpty()) return false
+            stats.searches.incrementAndGet()
+            val configs = mutableListOf<VirtualFile>()
+            val code = mutableListOf<VirtualFile>()
+            CacheManager.getInstance(project).processVirtualFilesWithAllWords(
+                words, UsageSearchContext.ANY, scope, false,
+            ) { file ->
+                val ext = file.extension?.lowercase()
+                if (ext in CONFIG_EXTENSIONS) configs += file
+                else if (ext in READER_EXTENSIONS) code += file
+                true
+            }
+            val read = code.any { file ->
+                ProgressManager.checkCanceled()
+                manager.findFile(file)?.let { codeReads(it, norm) } == true
+            }
+            Usage(stats.revision, read, if (read) emptySet() else configs.filterTo(mutableSetOf(), ::reads))
+        }
+        if (cache.size >= 20_000 && previous == null) cache.clear()
+        cache[key] = usage
+        return usage.read
     }
 
     private fun codeReads(file: PsiFile, norm: String): Boolean = leaves(file).any { leaf ->
@@ -158,9 +183,10 @@ abstract class UnusedConfigKeyInspection : LocalInspectionTool() {
 
 class UnusedPropertiesKeyInspection : UnusedConfigKeyInspection() {
     override fun buildVisitor(holder: ProblemsHolder, isOnTheFly: Boolean): PsiElementVisitor =
-        object : PsiElementVisitor() {
+        if (!ConfigPerformance.get(holder.project).allow(holder.file, isOnTheFly, unknown = false)) PsiElementVisitor.EMPTY_VISITOR
+        else object : PsiElementVisitor() {
             override fun visitElement(element: PsiElement) {
-                if (element !is Property || !SpringFiles.isConfigFile(element.containingFile)) return
+                if (element !is Property) return
                 check(holder, element, element.firstChild ?: return, element.unescapedKey ?: return)
             }
         }
@@ -168,10 +194,10 @@ class UnusedPropertiesKeyInspection : UnusedConfigKeyInspection() {
 
 class UnusedYamlKeyInspection : UnusedConfigKeyInspection() {
     override fun buildVisitor(holder: ProblemsHolder, isOnTheFly: Boolean): PsiElementVisitor =
-        object : PsiElementVisitor() {
+        if (!ConfigPerformance.get(holder.project).allow(holder.file, isOnTheFly, unknown = false)) PsiElementVisitor.EMPTY_VISITOR
+        else object : PsiElementVisitor() {
             override fun visitElement(element: PsiElement) {
                 if (element !is YAMLKeyValue || element.value is YAMLMapping) return // only the entries that hold a value
-                if (!SpringFiles.isConfigFile(element.containingFile)) return
                 check(holder, element, element.key ?: return, ConfigNavigation.yamlPath(element))
             }
         }

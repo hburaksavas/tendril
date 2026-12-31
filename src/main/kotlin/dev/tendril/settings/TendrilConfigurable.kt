@@ -17,7 +17,9 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.ListTableModel
 import com.intellij.ide.RecentProjectsManagerBase
 import dev.tendril.calls.ServiceMapStore
+import dev.tendril.config.ConfigPerformance
 import dev.tendril.config.TendrilSettings
+import com.intellij.ui.components.JBCheckBox
 import dev.tendril.feign.FeignResolver
 import dev.tendril.recordings.RecorderServer
 import dev.tendril.recordings.RecorderSettings
@@ -40,6 +42,9 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
     )
 
     // Working copies: nothing reaches the settings until Apply.
+    internal val autoPerformance = JBCheckBox("Automatically extend the typing delay in large projects or files")
+    internal val checkUnknown = JBCheckBox("Check unknown Spring properties")
+    internal val checkUnused = JBCheckBox("Check unused custom properties")
     internal val ignoredKeys = CollectionListModel<String>()
     internal val templates = CollectionListModel<String>()
     internal val linkedProjects = CollectionListModel<String>()
@@ -69,6 +74,18 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
     override fun createComponent(): JComponent {
         reset()
         return panel {
+            group("Editor performance") {
+                row { cell(autoPerformance) }
+                row { comment("Checks resume after 350 ms of inactivity, or 900 ms with 20+ modules, 50+ config files or 16,384+ characters.") }
+                row { cell(checkUnknown) }
+                row { cell(checkUnused) }
+                row { comment("YAML and properties checks also require the corresponding IntelliJ inspection to be enabled.") }
+                val stats = ConfigPerformance.get(project)
+                val summary = javax.swing.JLabel(stats.summary())
+                row { label("Since project opened") }
+                row { cell(summary) }
+                row { button("Refresh statistics") { summary.text = stats.summary() } }
+            }
             group("Configuration") {
                 row {
                     comment(
@@ -211,6 +228,9 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
     override fun isModified(): Boolean {
         val s = settings.state
         return ignoredKeys.items != s.ignoredKeys ||
+            autoPerformance.isSelected != s.autoPerformance ||
+            checkUnknown.isSelected != s.checkUnknown ||
+            checkUnused.isSelected != s.checkUnused ||
             templates.items != s.nameKeyTemplates ||
             linkedProjects.items != s.linkedProjects ||
             addressMap() != s.serviceUrls ||
@@ -222,6 +242,9 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
 
     override fun apply() {
         val s = settings.state
+        s.autoPerformance = autoPerformance.isSelected
+        s.checkUnknown = checkUnknown.isSelected
+        s.checkUnused = checkUnused.isSelected
         s.ignoredKeys = ignoredKeys.items.toMutableList()
         s.nameKeyTemplates = templates.items.toMutableList()
         s.linkedProjects = linkedProjects.items.toMutableList()
@@ -237,6 +260,9 @@ class TendrilConfigurable(private val project: Project) : SearchableConfigurable
 
     override fun reset() {
         val s = settings.state
+        autoPerformance.isSelected = s.autoPerformance
+        checkUnknown.isSelected = s.checkUnknown
+        checkUnused.isSelected = s.checkUnused
         ignoredKeys.replaceAll(s.ignoredKeys.toList())
         templates.replaceAll(s.nameKeyTemplates.toList())
         linkedProjects.replaceAll(s.linkedProjects.toList())

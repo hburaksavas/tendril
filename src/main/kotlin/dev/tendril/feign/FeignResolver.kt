@@ -1,7 +1,7 @@
 package dev.tendril.feign
 
+import dev.tendril.config.ConfigPerformance
 import com.intellij.ide.util.PropertiesComponent
-import com.intellij.lang.properties.PropertiesLanguage
 import com.intellij.lang.properties.psi.Property
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
@@ -10,11 +10,9 @@ import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
-import com.intellij.psi.util.PsiModificationTracker
 import dev.tendril.config.ConfigNavigation
 import dev.tendril.config.ConfigProfiles
 import dev.tendril.config.TendrilSettings
-import org.jetbrains.yaml.YAMLLanguage
 import org.jetbrains.yaml.psi.YAMLKeyValue
 
 /**
@@ -148,15 +146,13 @@ object FeignResolver {
      */
     private fun addressEntries(project: Project): List<AddressEntry> =
         CachedValuesManager.getManager(project).getCachedValue(project) {
-            val tracker = PsiModificationTracker.getInstance(project)
             val entries = ConfigNavigation.allEntries(project).entries.filter { (_, elements) ->
                 ProgressManager.checkCanceled()
                 elements.any { e -> valueOf(e)?.let { it.startsWith("http://") || it.startsWith("https://") || "\${" in it } == true }
             }.sortedBy { it.key.length }.map { AddressEntry(it.key.replace(".", ""), it.value) }
             CachedValueProvider.Result.create(
                 entries,
-                tracker.forLanguage(YAMLLanguage.INSTANCE),
-                tracker.forLanguage(PropertiesLanguage.INSTANCE),
+                ConfigPerformance.get(project).spring,
                 ProjectRootModificationTracker.getInstance(project),
                 VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS, // files of a config tree
             )

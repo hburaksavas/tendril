@@ -120,6 +120,14 @@ In **App Data → Redis**, the latest search and key selection take precedence o
 
 Incoming HTTP recordings carry SQL summaries by default. To turn them off, clear "Record the SQL of incoming requests" in Settings | Tools | Tendril | Recorder, or set `tendril.recorder.sql=false` in the application configuration. The SQL tab counts synchronous JDBC prepared-statement executions and shows total execution time by template. It does not collect bound parameters. Complex SQL text may be omitted. Replay the request and inspect the new incoming recording to compare counts and timings.
 
+## Editor performance
+
+Under **Settings → Tools → Tendril → Editor performance**, you can turn off unknown Spring property warnings and unused custom property warnings independently for YAML and properties files. IntelliJ’s inspection profile must also enable each check.
+
+While you edit, Tendril waits for 350 ms of inactivity before running these checks. Automatic mode extends the pause to 900 ms for files of at least 16,384 characters or projects with at least 20 modules or 50 discovered Spring config files. Turn off automatic mode to use the shorter pause everywhere. Explicit batch inspections run immediately.
+
+Choose **Refresh statistics** to see the project session’s config index builds and their total time, key searches, cached lookups and deferred checks. The counters stay in memory and contain no keys or values. Index build time includes background work, so it cannot be used as a measure of typing latency.
+
 ## Requirements
 
 IntelliJ IDEA 2025.3 or later (build 253+). The Maven integration of the recorder needs the bundled Maven plugin; everything else works without it.

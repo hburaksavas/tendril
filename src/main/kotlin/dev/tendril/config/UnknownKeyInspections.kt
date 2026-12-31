@@ -19,9 +19,6 @@ private fun report(holder: ProblemsHolder, at: PsiElement, key: String) {
     val module = ModuleUtilCore.findModuleForPsiElement(at) ?: return
     if (TendrilSettings.getInstance(module.project).isIgnored(key)) return
     if (ConfigMetadata.index(module).isKnown(key)) return
-    // keys the project's own code reads (e.g. the address of a Feign client by service name)
-    val norm = MetadataIndex.normalize(key)
-    if (ConfigMetadata.ownScan(module.project).byKey.keys.any { it == norm || it.startsWith("$norm.") }) return
     // read some other way: env.getProperty("..."), @ConditionalOnProperty, ${...} in another value, a map field
     if (ConfigUsages.isRead(module.project, key)) return
 
@@ -63,10 +60,10 @@ private class IgnoreKeyFix(private val key: String, private val exact: Boolean) 
 /** Flags keys in application*.properties that no Spring Boot metadata on the classpath describes. */
 class UnknownPropertiesKeyInspection : LocalInspectionTool() {
     override fun buildVisitor(holder: ProblemsHolder, isOnTheFly: Boolean): PsiElementVisitor =
-        object : PsiElementVisitor() {
+        if (!ConfigPerformance.get(holder.project).allow(holder.file, isOnTheFly, unknown = true)) PsiElementVisitor.EMPTY_VISITOR
+        else object : PsiElementVisitor() {
             override fun visitElement(element: PsiElement) {
                 if (element !is Property) return
-                if (!SpringFiles.isConfigFile(element.containingFile)) return
                 val key = element.unescapedKey ?: return
                 val keyElement = element.firstChild ?: return
                 report(holder, keyElement, key)
@@ -77,10 +74,10 @@ class UnknownPropertiesKeyInspection : LocalInspectionTool() {
 /** Flags keys in application*.yml whose dotted path no Spring Boot metadata describes. */
 class UnknownYamlKeyInspection : LocalInspectionTool() {
     override fun buildVisitor(holder: ProblemsHolder, isOnTheFly: Boolean): PsiElementVisitor =
-        object : PsiElementVisitor() {
+        if (!ConfigPerformance.get(holder.project).allow(holder.file, isOnTheFly, unknown = true)) PsiElementVisitor.EMPTY_VISITOR
+        else object : PsiElementVisitor() {
             override fun visitElement(element: PsiElement) {
                 if (element !is YAMLKeyValue) return
-                if (!SpringFiles.isConfigFile(element.containingFile)) return
                 val keyElement = element.key ?: return
 
                 val segments = ArrayDeque<String>()

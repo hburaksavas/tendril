@@ -2,6 +2,12 @@
 
 All notable changes to Tendril. The section of the version being built becomes the "What's New" text of the plugin.
 
+## [0.24.3]
+### Editor performance
+- Unknown and unused Spring property checks wait for a pause in typing. Large projects and files get a longer pause automatically.
+- Config usage checks reuse searches across value edits. Editing unrelated YAML or properties files keeps the Spring navigation index intact.
+- Settings → Tools → Tendril now has separate controls for both checks, automatic mode and session statistics.
+
 ## [0.24.2]
 ### Performance
 - Editing YAML or properties files reuses keys from unchanged files for navigation and Spring config imports.
